@@ -185,7 +185,9 @@ function updateSheetRowById(sheetName, idColName, idValue, partialObj) {
           values[i][c] = partialObj[header];
           sheet.getRange(rowNumber, c + 1).setValue(partialObj[header]);
         }
-        updated[header] = values[i][c];
+        updated[header] = values[i][c] instanceof Date
+          ? formatDateMadrid(values[i][c], 'yyyy-MM-dd HH:mm:ss')
+          : values[i][c];
       }
       return updated;
     }

@@ -1,119 +1,73 @@
-# Plan de Correcciones Críticas y Mejoras UX — Auditoría, Eliminación, Resumen y Modal de Carga
+# Plan — Sincronización de Modal de Carga, Fix Error al Editar y Modal de Edición de Persona
 
-> **Contexto para el agente ejecutor:** Usa la skill `ejecutor-codigo`, lee `contexto.md`, `.agent/rules.md`, `docs/arquitectura.md` y `docs/funcional_tecnico.md` antes de editar. Mantén Clean Code, Vanilla JS modular + Tailwind CDN (**sin React/JSX**) y valida sintaxis local con Node (`vm.Script`). **Prohibido ejecutar `clasp` o `scripts/deploy_completo.ps1`.**
-
----
-
-## Diagnóstico de los Fallos Reportados
-
-1. **`"Persona no encontrada."` al eliminar + retraso en UI:**
-   - Al confirmar una eliminación (o guardar/editar), el frontend **no bloquea la pantalla** mientras Apps Script escribe en Sheets (`~1–2 s`). Un segundo clic o acción concurrente lanza una segunda petición cuando la primera ya borró el registro, provocando `"Persona no encontrada."` mientras la primera termina de refrescar la tabla.
-   - Además, `eliminarPresupuesto()` obliga a borrar manualmente todas las partidas/subtipologías del presupuesto una a una aunque ya no tenga personas ni pagos.
-2. **`"No se pudo cargar la auditoría."` en `Historial > Auditoría`:**
-   - Google Sheets convierte automáticamente `Fecha` y `Hora` de la hoja `Auditoria` en objetos `Date` al leer con `getValues()`.
-   - `listarAuditoria()` en `src/backend/AuditService.gs` devuelve esas filas sin convertir los `Date` a `string`. **`google.script.run` no serializa objetos `Date`** y entrega `null` al frontend, disparando el toast de error.
-3. **`Resumen del Viaje`:**
-   - Actualmente muestra una tarjeta grupal *"Progreso por Subtipología"* que no aporta valor; el desglose de subtipologías debe ser **individual por cada persona** para ver cómo se ha dividido su presupuesto según lo que ha ido pagando.
-4. **Falta de indicador bloqueante durante escrituras al Excel:**
-   - Se necesita un modal bloqueante mientras se guarda, edita o elimina para impedir acciones simultáneas o dobles clics hasta finalizar la operación en Google Sheets.
+> **Contexto para el agente ejecutor:** Usa la skill `ejecutor-codigo`, lee `contexto.md`, `.agent/rules.md` y `docs/arquitectura.md`. Modifica únicamente los archivos indicados abajo en `src/`, manteniendo Clean Code, Vanilla JS modular y validación local con Node (`vm.Script`). **Prohibido ejecutar `clasp` o `scripts/deploy_completo.ps1`.**
 
 ---
 
-## Fase 1 — Backend: Serialización de Fechas (Fix Auditoría) y Mejora de Eliminación
+## 1. Causas Exactas Detectadas en el Código
 
-### Archivos a leer/modificar
+1. **Por qué salta un error al guardar una edición (aunque sí guarda en el Excel):**
+   - En `src/backend/SheetsRepo.gs`, `updateSheetRowById()` construye el objeto `updated` usando `values[i][c]` leídos directamente de Google Sheets.
+   - Columnas como `FechaAlta` (en `Personas`) o `CreadoEn` (en `Presupuestos`) son devueltas por Google Sheets como **objetos `Date` de JS**.
+   - `guardarPersona()` y `guardarPresupuesto()` devuelven ese objeto `updated` al cliente por `google.script.run`. **Google Apps Script no puede serializar objetos `Date`**, por lo que convierte toda la respuesta en `null` para el frontend, provocando el toast rojo `"Error al guardar persona."` aunque la actualización ya se guardó en la hoja.
+2. **Por qué `#processing-modal` desaparecía antes de verse el elemento guardado:**
+   - Las funciones de recarga (`cargarVistaConfig()`, `cargarHistorialPagos()`, `cargarVistaHistorial()`, `cargarAuditoriaUI()`, `cargarVistaResumen()`, `prepararVistaPagos()`) **no tienen `return`** delante de sus promesas (`Promise.all(...)` / `callServer(...)`), devolviendo `undefined`.
+   - `runWithProcessing(...)` recibe `undefined` y oculta `#processing-modal` antes de que lleguen los datos actualizados del Excel y se pinten en el DOM.
+3. **Conflicto entre `#processing-modal` y `#confirm-modal`:**
+   - En `eliminarPersonaUI` y `eliminarPresupuestoUI`, si hay segunda confirmación (`requiereConfirmacionCascada` / `requiereConfirmacionPartidas`), `confirmAction(...)` se abre debajo de `#processing-modal` (`z-50` vs `z-[60]`).
+4. **UX al editar una persona:**
+   - Actualmente `Editar` rellena el formulario superior en línea; debe abrir un **modal dedicado de edición de persona** (`#edit-persona-modal`) claro y cómodo.
+
+---
+
+## 2. Archivos a Leer y Modificar
 - `src/backend/SheetsRepo.gs`
-- `src/backend/AuditService.gs`
-- `src/backend/PersonasService.gs`
-- `src/backend/PagosService.gs`
-- `src/backend/ConfigService.gs`
-
-### Tareas
-1. **Helper de serialización segura de fechas en `src/backend/SheetsRepo.gs`:**
-   - Añadir `serializeSheetDate(value, pattern)`:
-     - Si `value instanceof Date`, devolver `formatDateMadrid(value, pattern)`.
-     - En caso contrario, devolver `String(value || '').trim()`.
-   - Asegurar en `deleteSheetRowById` comparación limpia `String(rows[i][idColName] || '').trim() === String(idValue).trim()`.
-2. **Corregir `listarAuditoria` en `src/backend/AuditService.gs`:**
-   - Mapear cada evento antes de ordenar y devolver, convirtiendo todos los campos a tipos primitivos serializables:
-     - `ID_Evento: String(ev.ID_Evento || '')`
-     - `Fecha: serializeSheetDate(ev.Fecha, 'yyyy-MM-dd')`
-     - `Hora: serializeSheetDate(ev.Hora, 'HH:mm:ss')`
-     - `Actor: String(ev.Actor || '')`
-     - `Accion: String(ev.Accion || '')`
-     - `Entidad: String(ev.Entidad || '')`
-     - `ID_Entidad: String(ev.ID_Entidad || '')`
-     - `Detalle: String(ev.Detalle || '')`
-   - Ordenar por `tsB.localeCompare(tsA)` usando `Fecha + ' ' + Hora` ya convertidos a string.
-   - Asegurar que ningún objeto `Date` crudo ni `_rowNumber` innecesario viaje por `google.script.run`.
-3. **Blindar también fechas en `PersonasService.gs` y `PagosService.gs`:**
-   - En `PersonasService.gs` (`listarPersonasResumen`): formatear `FechaAlta` con `serializeSheetDate(p.FechaAlta, 'yyyy-MM-dd HH:mm:ss')`.
-   - En `PagosService.gs` (`listarHistorialPagos`): formatear `fechaHoraRegistro` con `serializeSheetDate(p.FechaHoraRegistro, 'yyyy-MM-dd HH:mm:ss')` y `fechaPago` con `serializeSheetDate(p.FechaPago, 'yyyy-MM-dd')`.
-4. **Simplificar eliminación de presupuestos sin personas ni pagos (`src/backend/ConfigService.gs`):**
-   - Actualizar `eliminarPresupuesto(token, presupuestoId, forzarPartidas)`:
-     - Sigue bloqueando si existen **personas** o **pagos** vinculados a `presupuestoId`.
-     - Si **no** hay personas ni pagos pero sí hay partidas/subtipologías asociadas:
-       - Si `!forzarPartidas`, devolver `requiereConfirmacionPartidas: true` indicando cuántas partidas se eliminarán junto al presupuesto.
-       - Si `forzarPartidas === true`, eliminar en cascada esas partidas (de abajo hacia arriba) y el presupuesto bajo `withScriptLock`, registrando el snapshot completo en `Auditoria`.
-
----
-
-## Fase 2 — Frontend: Modal Bloqueante de Procesamiento y Control de Concurrencia
-
-### Archivos a leer/modificar
-- `src/frontend/index.html`
+- `src/frontend/view_config.html`
 - `src/frontend/js_core.html`
 - `src/frontend/js_historial_config.html`
 - `src/frontend/js_resumen_pagos.html`
 
-### Tareas
-1. **Crear modal bloqueante `#processing-modal` en `src/frontend/index.html`:**
-   - Overlay de pantalla completa (`z-[60]`, fondo `bg-slate-900/50 backdrop-blur-xs`, `hidden` por defecto) que intercepta todos los clics para evitar cualquier edición o doble clic mientras Apps Script opera sobre el Excel.
-   - Contenido centrado con spinner animado y texto dinámico `#processing-modal-message` (por defecto: `"Procesando gestión en el Excel, espera un momento..."`).
-2. **Helpers globales en `src/frontend/js_core.html`:**
-   - `showProcessingModal(mensaje)` y `hideProcessingModal()` con contador de operaciones activas (para que no se cierre prematuramente si encadena guardado + recarga de vista).
-   - Opcionalmente soportar `callServerWithLock(mensajeCarga, methodName, ...args)` (o `runWithProcessing(mensaje, promiseFn)`) para envolver limpiamente toda operación de escritura/borrado/reordenamiento sin duplicar código `try/finally`.
-3. **Aplicar bloqueo visual en TODAS las gestiones contra el Excel:**
-   - En `js_historial_config.html`:
-     - Guardar / editar / eliminar **Presupuesto** (incluyendo el nuevo flujo de confirmación en cascada si tiene partidas sin pagos).
-     - Guardar / editar / eliminar / reordenar prioridad de **Partida/Subtipología**.
-     - Guardar / editar / eliminar **Persona**.
-     - Cambiar contraseña en **Mi Perfil**.
-   - En `js_resumen_pagos.html`:
-     - Registrar **Pago** (`"Registrando pago en el Excel, espera un momento..."`).
-   - En `js_historial_config.html` (Historial):
-     - Eliminar movimiento de pago (`"Eliminando movimiento del Excel, espera un momento..."`).
-   - Garantizar que `hideProcessingModal()` se ejecute siempre en `.finally(...)` tras terminar también la recarga de datos (`cargarVistaConfig()`, `cargarVistaResumen()`, `cargarHistorialPagos()`), de modo que la lista en pantalla ya esté actualizada cuando el usuario recupere el control.
+---
+
+## 3. Tareas Técnicas Detalladas
+
+### 3.1. Backend: Sanitización de `Date` en `SheetsRepo.gs` (Fix error al guardar edición)
+- En `src/backend/SheetsRepo.gs`:
+  - Añadir helper `sanitizeRowForClient(obj)` (o aplicarlo dentro de `updateSheetRowById` y `buildResponse`) que convierta cualquier propiedad `val instanceof Date` en string legible (`formatDateMadrid(val, 'yyyy-MM-dd HH:mm:ss')`) y elimine `_rowNumber` antes de responder al cliente.
+  - En `updateSheetRowById()`: convertir `updated[header]` cuando `values[i][c] instanceof Date` con `formatDateMadrid(values[i][c], 'yyyy-MM-dd HH:mm:ss')`, eliminando para siempre el `null` de `google.script.run` al editar `Personas` o `Presupuestos`.
+  - Verificar también `buildResponse(ok, code, message, data)` o `guardarPersona` / `guardarPresupuesto` para garantizar cero objetos `Date` devueltos al frontend.
+
+### 3.2. Frontend: Modal dedicado para Editar Persona (`view_config.html` + `js_historial_config.html`)
+- En `src/frontend/view_config.html` (dentro de `#tab-config` o al final del parcial):
+  - Crear el modal `#edit-persona-modal` (`hidden fixed inset-0 z-50 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4`) con formulario `#edit-persona-form`:
+    - `input[type=hidden]` `#edit-per-id`
+    - `select` `#edit-per-presupuesto` (Presupuesto asignado)
+    - `input` `#edit-per-nombre` (obligatorio)
+    - `input` `#edit-per-contacto` (opcional)
+    - Toggle **Tipo de tope**: botones `#edit-btn-tope-general` (`Del Presupuesto`) y `#edit-btn-tope-manual` (`Tope Manual`), `input[type=hidden]` `#edit-per-tipo-tope`, texto informativo `#edit-per-tope-heredado-info`, y bloque `#edit-per-manual-wrapper` con `#edit-per-objetivo-manual`.
+    - `input` `#edit-per-notas` (opcional)
+    - Botones `Cancelar` (`#edit-per-cancel`) y `Guardar cambios` (`#edit-per-submit`).
+- En `src/frontend/js_historial_config.html`:
+  - `editarPersonaUI(id)`: rellena `#edit-persona-form` con los datos de la persona (incluyendo opciones de `#edit-per-presupuesto` y estado del toggle General/Manual) y muestra `#edit-persona-modal`.
+  - Al enviar `#edit-persona-form`: cerrar `#edit-persona-modal` o mantenerlo deshabilitado bajo `runWithProcessing('Actualizando participante en el Excel, espera un momento...', ...)`, llamar a `guardarPersona(...)`, verificar `res && res.ok`, mostrar toast de éxito, cerrar `#edit-persona-modal`, limpiar `AppState.resumenCache = null` y hacer `return cargarVistaConfig();` antes de que desaparezca `#processing-modal`.
+  - Dejar el formulario superior `#persona-form` dedicado limpiamente al alta rápida de nuevos participantes.
+
+### 3.3. Frontend: Retorno de Promesas y Sincronización Real de `#processing-modal`
+1. **Devolver siempre las Promesas en todas las recargas de vista:**
+   - En `src/frontend/js_historial_config.html`: añadir `return` en `cargarVistaHistorial()` (incluyendo `return cargarHistorialPagos()` dentro del `.then`), `cargarHistorialPagos()`, `cargarAuditoriaUI()` y `cargarVistaConfig()`.
+   - En `src/frontend/js_resumen_pagos.html`: añadir `return` en `cargarVistaResumen()` y `prepararVistaPagos()`.
+2. **Esperar al pintado real del DOM antes de ocultar `#processing-modal` (`js_core.html`):**
+   - En `runWithProcessing(mensaje, promiseFn)`: tras completar `promiseFn()`, esperar un ciclo de render (`new Promise(function (r) { requestAnimationFrame(function () { requestAnimationFrame(r); }); })`) antes de llamar a `hideProcessingModal()`, asegurando que el elemento guardado/editado/eliminado ya esté pintado en pantalla.
+3. **Evitar solapamiento entre `#processing-modal` y `#confirm-modal`:**
+   - En `eliminarPersonaUI` y `eliminarPresupuestoUI`, resolver la primera llamada fuera de la segunda confirmación o cerrar el procesamiento antes de abrir `confirmAction(...)`, y abrir un nuevo `runWithProcessing` tras confirmar el borrado en cascada.
+
+### 3.4. Validación Local
+- Validar sintaxis de todo `src/` con Node (`vm.Script`) simulando `deploy_completo.ps1`.
 
 ---
 
-## Fase 3 — Rediseño de `Resumen del Viaje` (Sin Subtipologías Globales, Desglose por Persona)
-
-### Archivos a leer/modificar
-- `src/frontend/view_resumen.html`
-- `src/frontend/js_resumen_pagos.html`
-
-### Tareas
-1. **Limpiar `src/frontend/view_resumen.html`:**
-   - **Eliminar** el bloque `<div ...>Progreso por Subtipología</div>` (`#resumen-subtipologias`).
-   - Mantener los 4 **KPIs globales** (`Recaudado Total`, `Objetivo Grupo`, `Pendiente Total`, `Participantes`) y la tarjeta de **Participantes** con su buscador.
-2. **Mejorar el desglose individual en `src/frontend/js_resumen_pagos.html`:**
-   - En `renderResumen(data)`: quitar el renderizado de `#resumen-subtipologias`.
-   - En `renderListaPersonasResumen(personas, moneda)`:
-     - Mostrar claramente para cada persona su **Presupuesto**, **Objetivo**, **Pagado**, **Falta** y barra de progreso.
-     - Para cada persona (y especialmente visible/destacado si `p.TotalPagado > 0`), mostrar su **desglose individual de cómo se ha dividido su presupuesto** entre sus partidas/subtipologías (ej. nombre de partida, `pagado / tope`, y cuánto falta en esa partida, con barra/indicador limpio; si todavía no ha pagado nada, indicarlo brevemente o mantener el desglose colapsado).
-
----
-
-## Fase 4 — QA Local y Sincronización Documental
-
-1. Ejecutar validación sintáctica con Node (`vm.Script`) sobre todo `src/`.
-2. Verificar Clean Code (sin variables sin usar, sin código muerto, sin React/JSX).
-3. Actualizar `docs/funcional_tecnico.md` y `contexto.md` si cambia algún detalle de contrato.
-
-### Criterios de Aceptación Globales
-- [ ] `Historial > Auditoría` carga todos los eventos con fecha y hora exacta sin error.
-- [ ] Al crear, editar o eliminar cualquier registro aparece el modal bloqueante hasta terminar y recargar la lista (imposible disparar doble clic o `"Persona no encontrada."`).
-- [ ] Si un presupuesto no tiene personas ni pagos, permite confirmar el borrado junto con sus partidas vacías.
-- [ ] `Resumen del Viaje` muestra el estado de todas las personas y el desglose individual de cómo se ha dividido su presupuesto (sin bloque grupal de subtipologías).
+## 4. Criterios de Aceptación
+- [ ] Al pulsar **Editar** en una persona se abre el modal `#edit-persona-modal` con todos sus datos precargados.
+- [ ] Al guardar la edición de una persona (o de un presupuesto), **no salta ningún error**; devuelve `ok: true`, muestra toast verde y actualiza la lista.
+- [ ] `#processing-modal` permanece visible durante todo el guardado/eliminación **y** la recarga completa desde Sheets, desapareciendo solo cuando los elementos actualizados ya son visibles en pantalla.
 - [ ] Validación sintáctica local con Node en verde.

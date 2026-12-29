@@ -1,9 +1,9 @@
 <script>
   function cargarVistaHistorial() {
     if (!AppState.token) {
-      return;
+      return Promise.resolve();
     }
-    Promise.all([
+    return Promise.all([
       AppState.resumenCache ? Promise.resolve({ ok: true, data: AppState.resumenCache }) : callServer('listarPersonasResumen', AppState.token),
       AppState.configCache ? Promise.resolve({ ok: true, data: AppState.configCache }) : callServer('obtenerConfiguracion', AppState.token)
     ]).then(function (results) {
@@ -29,7 +29,7 @@
             return '<option value="' + escapeHtml(s.ID) + '">' + escapeHtml(s.Nombre) + '</option>';
           }).join('');
       }
-      cargarHistorialPagos();
+      return cargarHistorialPagos();
     }).catch(function (err) {
       showToast('error', err.message || 'Error al cargar filtros de historial.');
     });
@@ -43,7 +43,7 @@
       fechaHasta: document.getElementById('hist-hasta').value || ''
     };
 
-    callServer('listarHistorialPagos', AppState.token, filtros).then(function (res) {
+    return callServer('listarHistorialPagos', AppState.token, filtros).then(function (res) {
       if (!res || !res.ok) {
         showToast('error', (res && res.message) || 'Error cargando historial.');
         return;
@@ -126,7 +126,7 @@
       accion: document.getElementById('audit-accion').value || '',
       texto: document.getElementById('audit-texto').value.trim() || ''
     };
-    callServer('listarAuditoria', AppState.token, filtros).then(function (res) {
+    return callServer('listarAuditoria', AppState.token, filtros).then(function (res) {
       if (!res || !res.ok) {
         showToast('error', (res && res.message) || 'No se pudo cargar la auditoría.');
         return;
@@ -156,9 +156,9 @@
 
   function cargarVistaConfig() {
     if (!AppState.token) {
-      return;
+      return Promise.resolve();
     }
-    Promise.all([
+    return Promise.all([
       callServer('obtenerConfiguracion', AppState.token),
       callServer('listarPersonasResumen', AppState.token)
     ]).then(function (results) {
@@ -427,21 +427,54 @@
     }).join('');
   }
 
+  function setModoTopeEditPersona(tipo) {
+    var esManual = tipo === 'MANUAL';
+    document.getElementById('edit-per-tipo-tope').value = esManual ? 'MANUAL' : 'GENERAL';
+    document.getElementById('edit-per-manual-wrapper').classList.toggle('hidden', !esManual);
+    document.getElementById('edit-per-objetivo-manual').required = esManual;
+
+    var btnGen = document.getElementById('edit-btn-tope-general');
+    var btnMan = document.getElementById('edit-btn-tope-manual');
+    btnGen.className = 'py-1.5 rounded-lg text-xs font-semibold ' + (!esManual ? 'bg-white text-teal-700 shadow-xs' : 'text-slate-600');
+    btnMan.className = 'py-1.5 rounded-lg text-xs font-semibold ' + (esManual ? 'bg-white text-teal-700 shadow-xs' : 'text-slate-600');
+  }
+
+  function actualizarInfoTopeEditPersona() {
+    var sel = document.getElementById('edit-per-presupuesto');
+    var info = document.getElementById('edit-per-tope-heredado-info');
+    if (!sel || !info || !AppState.configCache) {
+      return;
+    }
+    var pre = (AppState.configCache.presupuestos || []).find(function (p) { return p.ID === sel.value; });
+    info.textContent = pre ? 'Tope del presupuesto: ' + formatMoney(pre.TopeTotal, pre.Moneda) : '';
+  }
+
   function editarPersonaUI(id) {
     var personas = (AppState.resumenCache && AppState.resumenCache.personas) || [];
     var p = personas.find(function (item) { return item.ID === id; });
     if (!p) {
       return;
     }
-    document.getElementById('per-id').value = p.ID;
-    document.getElementById('per-presupuesto').value = p.ID_Presupuesto || '';
-    document.getElementById('per-nombre').value = p.Nombre;
-    document.getElementById('per-contacto').value = p.Contacto || '';
-    document.getElementById('per-notas').value = p.Notas || '';
-    document.getElementById('per-objetivo-manual').value = p.ObjetivoManual || '';
-    setModoTopePersona(p.TipoTope);
-    actualizarInfoTopePresupuestoPersona();
-    document.getElementById('per-cancel-edit').classList.remove('hidden');
+    var presupuestos = (AppState.configCache && AppState.configCache.presupuestos) || [];
+    var selEdit = document.getElementById('edit-per-presupuesto');
+    selEdit.innerHTML = presupuestos.map(function (pr) {
+      return '<option value="' + escapeHtml(pr.ID) + '">' + escapeHtml(pr.Nombre) + ' (' + formatMoney(pr.TopeTotal, pr.Moneda) + ')</option>';
+    }).join('');
+
+    document.getElementById('edit-per-id').value = p.ID;
+    selEdit.value = p.ID_Presupuesto || '';
+    document.getElementById('edit-per-nombre').value = p.Nombre;
+    document.getElementById('edit-per-contacto').value = p.Contacto || '';
+    document.getElementById('edit-per-notas').value = p.Notas || '';
+    document.getElementById('edit-per-objetivo-manual').value = p.ObjetivoManual || '';
+    setModoTopeEditPersona(p.TipoTope);
+    actualizarInfoTopeEditPersona();
+    document.getElementById('edit-persona-modal').classList.remove('hidden');
+  }
+
+  function cerrarModalEditPersona() {
+    document.getElementById('edit-persona-modal').classList.add('hidden');
+    document.getElementById('edit-persona-form').reset();
   }
 
   function eliminarPersonaUI(id) {
@@ -692,6 +725,47 @@
         document.getElementById('per-id').value = '';
         btnPerCancel.classList.add('hidden');
         setModoTopePersona('GENERAL');
+      });
+    }
+
+    var editPerForm = document.getElementById('edit-persona-form');
+    if (editPerForm) {
+      document.getElementById('edit-per-cancel').addEventListener('click', cerrarModalEditPersona);
+      document.getElementById('edit-per-close').addEventListener('click', cerrarModalEditPersona);
+      document.getElementById('edit-per-presupuesto').addEventListener('change', actualizarInfoTopeEditPersona);
+      document.getElementById('edit-btn-tope-general').addEventListener('click', function () { setModoTopeEditPersona('GENERAL'); });
+      document.getElementById('edit-btn-tope-manual').addEventListener('click', function () { setModoTopeEditPersona('MANUAL'); });
+
+      editPerForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var btn = document.getElementById('edit-per-submit');
+        btn.disabled = true;
+        btn.textContent = 'Guardando...';
+        runWithProcessing('Actualizando participante en el Excel, espera un momento...', function () {
+          return callServer('guardarPersona', AppState.token, {
+            ID: document.getElementById('edit-per-id').value.trim(),
+            ID_Presupuesto: document.getElementById('edit-per-presupuesto').value,
+            Nombre: document.getElementById('edit-per-nombre').value.trim(),
+            Contacto: document.getElementById('edit-per-contacto').value.trim(),
+            TipoTope: document.getElementById('edit-per-tipo-tope').value,
+            ObjetivoManual: Number(document.getElementById('edit-per-objetivo-manual').value || 0),
+            Notas: document.getElementById('edit-per-notas').value.trim()
+          }).then(function (res) {
+            if (!res || !res.ok) {
+              showToast('error', (res && res.message) || 'Error al actualizar participante.');
+              return;
+            }
+            showToast('success', 'Participante actualizado.');
+            cerrarModalEditPersona();
+            AppState.resumenCache = null;
+            return cargarVistaConfig();
+          }).catch(function (err) {
+            showToast('error', err.message || 'Error al actualizar participante.');
+          });
+        }).finally(function () {
+          btn.disabled = false;
+          btn.textContent = 'Guardar cambios';
+        });
       });
     }
 

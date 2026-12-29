@@ -151,6 +151,15 @@
     showProcessingModal(mensaje);
     return Promise.resolve()
       .then(promiseFn)
+      .then(function (res) {
+        return new Promise(function (resolve) {
+          requestAnimationFrame(function () {
+            requestAnimationFrame(function () {
+              resolve(res);
+            });
+          });
+        });
+      })
       .finally(function () {
         hideProcessingModal();
       });
