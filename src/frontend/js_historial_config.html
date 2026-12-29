@@ -1,0 +1,461 @@
+<script>
+  function cargarVistaHistorial() {
+    if (!AppState.token) {
+      return;
+    }
+    Promise.all([
+      AppState.resumenCache ? Promise.resolve({ ok: true, data: AppState.resumenCache }) : callServer('listarPersonasResumen', AppState.token),
+      AppState.configCache ? Promise.resolve({ ok: true, data: AppState.configCache }) : callServer('obtenerConfiguracion', AppState.token)
+    ]).then(function (results) {
+      var resPer = results[0];
+      var resCfg = results[1];
+      if (resPer && resPer.ok) {
+        AppState.resumenCache = resPer.data;
+        var selP = document.getElementById('hist-persona');
+        var curP = selP.value;
+        selP.innerHTML = '<option value="TODAS">Todas las personas</option>' +
+          (resPer.data.personas || []).map(function (p) {
+            return '<option value="' + escapeHtml(p.ID) + '">' + escapeHtml(p.Nombre) + '</option>';
+          }).join('');
+        if (curP) {
+          selP.value = curP;
+        }
+      }
+      if (resCfg && resCfg.ok) {
+        AppState.configCache = resCfg.data;
+        var selS = document.getElementById('hist-subtipologia');
+        selS.innerHTML = '<option value="TODAS">Todas las subtipologías</option>' +
+          (resCfg.data.subtipologias || []).map(function (s) {
+            return '<option value="' + escapeHtml(s.ID) + '">' + escapeHtml(s.Nombre) + '</option>';
+          }).join('');
+      }
+      cargarHistorialPagos();
+    });
+  }
+
+  function cargarHistorialPagos() {
+    var filtros = {
+      personaId: document.getElementById('hist-persona').value || 'TODAS',
+      subtipologiaId: document.getElementById('hist-subtipologia').value || 'TODAS',
+      fechaDesde: document.getElementById('hist-desde').value || '',
+      fechaHasta: document.getElementById('hist-hasta').value || ''
+    };
+
+    callServer('listarHistorialPagos', AppState.token, filtros).then(function (res) {
+      if (!res || !res.ok) {
+        showToast('error', (res && res.message) || 'Error cargando historial.');
+        return;
+      }
+      var items = res.data || [];
+      var total = items.reduce(function (acc, it) { return acc + Number(it.importe || 0); }, 0);
+      document.getElementById('hist-total-label').textContent = 'Total filtrado: ' + formatMoney(total) + ' (' + items.length + ' líneas)';
+
+      var list = document.getElementById('hist-pagos-list');
+      if (items.length === 0) {
+        list.innerHTML = '<p class="text-sm text-slate-400 bg-white rounded-2xl border border-slate-200 p-4">No hay pagos para los filtros seleccionados.</p>';
+        return;
+      }
+
+      list.innerHTML = items.map(function (it) {
+        return '<div class="bg-white rounded-2xl border border-slate-200 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">' +
+          '<div class="space-y-0.5">' +
+            '<div class="flex items-center gap-2 flex-wrap">' +
+              '<span class="font-bold text-sm text-slate-900">' + escapeHtml(it.personaNombre) + '</span>' +
+              '<span class="text-xs px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 font-medium">' + escapeHtml(it.subtipologiaNombre) + '</span>' +
+              '<span class="text-xs text-slate-400">' + escapeHtml(it.metodoPago) + '</span>' +
+            '</div>' +
+            '<p class="text-xs text-slate-500">Fecha pago: ' + escapeHtml(it.fechaPago) + ' · Registro: ' + escapeHtml(it.fechaHoraRegistro) + '</p>' +
+            (it.concepto ? '<p class="text-xs text-slate-600">' + escapeHtml(it.concepto) + '</p>' : '') +
+          '</div>' +
+          '<div class="flex items-center justify-between sm:justify-end gap-3">' +
+            '<span class="text-base font-bold text-slate-900">' + formatMoney(it.importe) + '</span>' +
+            '<button type="button" onclick="eliminarMovimientoUI(\'' + escapeHtml(it.idMovimiento) + '\')" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-600 text-xs font-semibold hover:bg-rose-100 transition">Eliminar</button>' +
+          '</div>' +
+        '</div>';
+      }).join('');
+    });
+  }
+
+  function eliminarMovimientoUI(movimientoId) {
+    confirmAction(
+      'Eliminar movimiento de pago',
+      'Se eliminará físicamente de la hoja Pagos y quedará registrado en Auditoría con fecha y hora exacta. ¿Continuar?'
+    ).then(function (ok) {
+      if (!ok) {
+        return;
+      }
+      callServer('eliminarMovimientoPago', AppState.token, movimientoId).then(function (res) {
+        if (!res || !res.ok) {
+          showToast('error', (res && res.message) || 'No se pudo eliminar.');
+          return;
+        }
+        showToast('success', 'Movimiento eliminado y auditado.');
+        AppState.resumenCache = null;
+        cargarHistorialPagos();
+      });
+    });
+  }
+
+  function cargarAuditoriaUI() {
+    var filtros = {
+      accion: document.getElementById('audit-accion').value || '',
+      texto: document.getElementById('audit-texto').value.trim() || ''
+    };
+    callServer('listarAuditoria', AppState.token, filtros).then(function (res) {
+      if (!res || !res.ok) {
+        showToast('error', (res && res.message) || 'No se pudo cargar la auditoría.');
+        return;
+      }
+      var list = document.getElementById('audit-list');
+      var rows = res.data || [];
+      if (rows.length === 0) {
+        list.innerHTML = '<p class="text-sm text-slate-400 bg-white rounded-2xl border border-slate-200 p-4">Sin eventos de auditoría.</p>';
+        return;
+      }
+      list.innerHTML = rows.map(function (ev) {
+        return '<div class="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-1">' +
+          '<div class="flex items-center justify-between gap-2 flex-wrap">' +
+            '<div class="flex items-center gap-2">' +
+              '<span class="text-[11px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-700">' + escapeHtml(ev.Accion) + '</span>' +
+              '<span class="text-xs font-semibold text-slate-800">' + escapeHtml(ev.Entidad) + ' (' + escapeHtml(ev.ID_Entidad) + ')</span>' +
+            '</div>' +
+            '<span class="text-xs text-slate-500">' + escapeHtml(ev.Fecha + ' ' + ev.Hora) + ' · ' + escapeHtml(ev.Actor) + '</span>' +
+          '</div>' +
+          '<p class="text-xs text-slate-600 break-all font-mono bg-slate-50 rounded-lg p-2">' + escapeHtml(ev.Detalle) + '</p>' +
+        '</div>';
+      }).join('');
+    });
+  }
+
+  function cargarVistaConfig() {
+    if (!AppState.token) {
+      return;
+    }
+    Promise.all([
+      callServer('obtenerConfiguracion', AppState.token),
+      callServer('listarPersonasResumen', AppState.token)
+    ]).then(function (results) {
+      var resCfg = results[0];
+      var resPer = results[1];
+      if (resCfg && resCfg.ok) {
+        AppState.configCache = resCfg.data;
+        renderConfigGlobal(resCfg.data);
+        renderSubtipologiasConfig(resCfg.data.subtipologias || []);
+      }
+      if (resPer && resPer.ok) {
+        AppState.resumenCache = resPer.data;
+        renderPersonasConfig(resPer.data.personas || [], resPer.data.moneda);
+      }
+    });
+  }
+
+  function renderConfigGlobal(cfg) {
+    document.getElementById('cfg-nombre-viaje').value = cfg.nombreViaje || '';
+    document.getElementById('cfg-objetivo-global').value = cfg.objetivoMinimoGlobal || 0;
+    document.getElementById('cfg-moneda').value = cfg.moneda || 'EUR';
+    document.getElementById('cfg-suma-subtipologias').textContent =
+      'Suma actual de subtipologías activas: ' + formatMoney(cfg.sumaSubtipologiasActivas, cfg.moneda);
+    var titleEl = document.getElementById('header-trip-title');
+    if (titleEl && cfg.nombreViaje) {
+      titleEl.textContent = cfg.nombreViaje;
+    }
+  }
+
+  function renderSubtipologiasConfig(subs) {
+    var container = document.getElementById('config-subtipologias-list');
+    if (subs.length === 0) {
+      container.innerHTML = '<p class="text-sm text-slate-400">No hay subtipologías registradas.</p>';
+      return;
+    }
+    container.innerHTML = subs.map(function (s, idx) {
+      return '<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-slate-200 p-3">' +
+        '<div class="flex items-center gap-2 flex-wrap">' +
+          '<span class="inline-flex h-6 w-6 items-center justify-center rounded-full bg-slate-100 text-xs font-bold text-slate-700">' + s.Prioridad + '</span>' +
+          '<span class="font-semibold text-sm text-slate-900">' + escapeHtml(s.Nombre) + '</span>' +
+          '<span class="text-xs text-slate-500">(' + formatMoney(s.TopePorPersona) + ')</span>' +
+          (!s.Activa ? '<span class="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">Inactiva</span>' : '') +
+        '</div>' +
+        '<div class="flex items-center gap-1.5">' +
+          '<button type="button" onclick="moverPrioridadSub(\'' + escapeHtml(s.ID) + '\', -1)" ' + (idx === 0 ? 'disabled' : '') + ' class="px-2 py-1 rounded-lg bg-slate-100 text-xs font-medium disabled:opacity-40">Subir</button>' +
+          '<button type="button" onclick="moverPrioridadSub(\'' + escapeHtml(s.ID) + '\', 1)" ' + (idx === subs.length - 1 ? 'disabled' : '') + ' class="px-2 py-1 rounded-lg bg-slate-100 text-xs font-medium disabled:opacity-40">Bajar</button>' +
+          '<button type="button" onclick="editarSubtipologiaUI(\'' + escapeHtml(s.ID) + '\')" class="px-2.5 py-1 rounded-lg bg-teal-50 text-teal-700 text-xs font-semibold">Editar</button>' +
+          '<button type="button" onclick="eliminarSubtipologiaUI(\'' + escapeHtml(s.ID) + '\')" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-600 text-xs font-semibold">Eliminar</button>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+  }
+
+  function moverPrioridadSub(id, delta) {
+    var subs = (AppState.configCache && AppState.configCache.subtipologias) || [];
+    var idx = subs.findIndex(function (s) { return s.ID === id; });
+    var target = idx + delta;
+    if (idx === -1 || target < 0 || target >= subs.length) {
+      return;
+    }
+    var ids = subs.map(function (s) { return s.ID; });
+    var tmp = ids[idx];
+    ids[idx] = ids[target];
+    ids[target] = tmp;
+
+    callServer('reordenarPrioridades', AppState.token, ids).then(function (res) {
+      if (!res || !res.ok) {
+        showToast('error', (res && res.message) || 'No se pudo reordenar.');
+        return;
+      }
+      showToast('success', 'Prioridades actualizadas.');
+      cargarVistaConfig();
+    });
+  }
+
+  function editarSubtipologiaUI(id) {
+    var subs = (AppState.configCache && AppState.configCache.subtipologias) || [];
+    var s = subs.find(function (item) { return item.ID === id; });
+    if (!s) {
+      return;
+    }
+    document.getElementById('sub-id').value = s.ID;
+    document.getElementById('sub-nombre').value = s.Nombre;
+    document.getElementById('sub-tope').value = s.TopePorPersona;
+    document.getElementById('sub-cancel-edit').classList.remove('hidden');
+  }
+
+  function eliminarSubtipologiaUI(id) {
+    confirmAction('Eliminar subtipología', 'Si no tiene pagos asociados se eliminará permanentemente. ¿Continuar?').then(function (ok) {
+      if (!ok) {
+        return;
+      }
+      callServer('eliminarSubtipologia', AppState.token, id).then(function (res) {
+        if (!res || !res.ok) {
+          showToast('error', (res && res.message) || 'No se pudo eliminar.');
+          return;
+        }
+        showToast('success', 'Subtipología eliminada.');
+        cargarVistaConfig();
+      });
+    });
+  }
+
+  function setModoTopePersona(tipo) {
+    var esManual = tipo === 'MANUAL';
+    document.getElementById('per-tipo-tope').value = esManual ? 'MANUAL' : 'GENERAL';
+    document.getElementById('per-manual-wrapper').classList.toggle('hidden', !esManual);
+    document.getElementById('per-objetivo-manual').required = esManual;
+
+    var btnGen = document.getElementById('btn-tope-general');
+    var btnMan = document.getElementById('btn-tope-manual');
+    btnGen.className = 'py-1.5 rounded-lg text-xs font-semibold ' + (!esManual ? 'bg-white text-teal-700 shadow-xs' : 'text-slate-600');
+    btnMan.className = 'py-1.5 rounded-lg text-xs font-semibold ' + (esManual ? 'bg-white text-teal-700 shadow-xs' : 'text-slate-600');
+  }
+
+  function renderPersonasConfig(personas, moneda) {
+    var container = document.getElementById('config-personas-list');
+    if (personas.length === 0) {
+      container.innerHTML = '<p class="text-sm text-slate-400">No hay participantes registrados.</p>';
+      return;
+    }
+    container.innerHTML = personas.map(function (p) {
+      return '<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-xl border border-slate-200 p-3">' +
+        '<div>' +
+          '<p class="font-semibold text-sm text-slate-900">' + escapeHtml(p.Nombre) + ' <span class="text-xs font-normal text-slate-500">(' + (p.TipoTope === 'MANUAL' ? 'Manual: ' + formatMoney(p.ObjetivoAplicado, moneda) : 'General: ' + formatMoney(p.ObjetivoAplicado, moneda)) + ')</span></p>' +
+          (p.Contacto ? '<p class="text-xs text-slate-500">' + escapeHtml(p.Contacto) + '</p>' : '') +
+        '</div>' +
+        '<div class="flex gap-1.5">' +
+          '<button type="button" onclick="editarPersonaUI(\'' + escapeHtml(p.ID) + '\')" class="px-2.5 py-1 rounded-lg bg-teal-50 text-teal-700 text-xs font-semibold">Editar</button>' +
+          '<button type="button" onclick="eliminarPersonaUI(\'' + escapeHtml(p.ID) + '\')" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-600 text-xs font-semibold">Eliminar</button>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+  }
+
+  function editarPersonaUI(id) {
+    var personas = (AppState.resumenCache && AppState.resumenCache.personas) || [];
+    var p = personas.find(function (item) { return item.ID === id; });
+    if (!p) {
+      return;
+    }
+    document.getElementById('per-id').value = p.ID;
+    document.getElementById('per-nombre').value = p.Nombre;
+    document.getElementById('per-contacto').value = p.Contacto || '';
+    document.getElementById('per-notas').value = p.Notas || '';
+    document.getElementById('per-objetivo-manual').value = p.ObjetivoManual || '';
+    setModoTopePersona(p.TipoTope);
+    document.getElementById('per-cancel-edit').classList.remove('hidden');
+  }
+
+  function eliminarPersonaUI(id) {
+    confirmAction('Eliminar participante', 'Se eliminará físicamente de Personas y quedará registrado en Auditoría. ¿Continuar?').then(function (ok) {
+      if (!ok) {
+        return;
+      }
+      callServer('eliminarPersona', AppState.token, id, false).then(function (res) {
+        if (res && !res.ok && res.data && res.data.requiereConfirmacionCascada) {
+          confirmAction('Participante con pagos', res.message).then(function (okCascada) {
+            if (!okCascada) {
+              return;
+            }
+            callServer('eliminarPersona', AppState.token, id, true).then(function (res2) {
+              if (!res2 || !res2.ok) {
+                showToast('error', (res2 && res2.message) || 'No se pudo eliminar.');
+                return;
+              }
+              showToast('success', 'Participante y pagos eliminados.');
+              AppState.resumenCache = null;
+              cargarVistaConfig();
+            });
+          });
+          return;
+        }
+        if (!res || !res.ok) {
+          showToast('error', (res && res.message) || 'No se pudo eliminar.');
+          return;
+        }
+        showToast('success', 'Participante eliminado.');
+        AppState.resumenCache = null;
+        cargarVistaConfig();
+      });
+    });
+  }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    var btnSubPagos = document.getElementById('subtab-btn-pagos');
+    var btnSubAudit = document.getElementById('subtab-btn-auditoria');
+    if (btnSubPagos && btnSubAudit) {
+      btnSubPagos.addEventListener('click', function () {
+        document.getElementById('subtab-pagos').classList.remove('hidden');
+        document.getElementById('subtab-auditoria').classList.add('hidden');
+        btnSubPagos.className = 'px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold bg-white text-slate-900 shadow-xs';
+        btnSubAudit.className = 'px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-slate-600';
+        cargarHistorialPagos();
+      });
+      btnSubAudit.addEventListener('click', function () {
+        document.getElementById('subtab-pagos').classList.add('hidden');
+        document.getElementById('subtab-auditoria').classList.remove('hidden');
+        btnSubAudit.className = 'px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold bg-white text-slate-900 shadow-xs';
+        btnSubPagos.className = 'px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-slate-600';
+        cargarAuditoriaUI();
+      });
+    }
+
+    var btnFiltHist = document.getElementById('btn-filtrar-historial');
+    if (btnFiltHist) {
+      btnFiltHist.addEventListener('click', cargarHistorialPagos);
+    }
+
+    var btnFiltAudit = document.getElementById('btn-filtrar-auditoria');
+    if (btnFiltAudit) {
+      btnFiltAudit.addEventListener('click', cargarAuditoriaUI);
+    }
+
+    var cfgForm = document.getElementById('config-global-form');
+    if (cfgForm) {
+      cfgForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        callServer('guardarConfiguracionGlobal', AppState.token, {
+          nombreViaje: document.getElementById('cfg-nombre-viaje').value.trim(),
+          objetivoMinimoGlobal: Number(document.getElementById('cfg-objetivo-global').value),
+          moneda: document.getElementById('cfg-moneda').value.trim()
+        }).then(function (res) {
+          if (!res || !res.ok) {
+            showToast('error', (res && res.message) || 'Error al guardar configuración.');
+            return;
+          }
+          showToast('success', 'Configuración global guardada.');
+          AppState.resumenCache = null;
+          cargarVistaConfig();
+        });
+      });
+    }
+
+    var subForm = document.getElementById('subtipologia-form');
+    if (subForm) {
+      subForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        callServer('guardarSubtipologia', AppState.token, {
+          ID: document.getElementById('sub-id').value.trim(),
+          Nombre: document.getElementById('sub-nombre').value.trim(),
+          TopePorPersona: Number(document.getElementById('sub-tope').value),
+          Activa: true
+        }).then(function (res) {
+          if (!res || !res.ok) {
+            showToast('error', (res && res.message) || 'Error al guardar subtipología.');
+            return;
+          }
+          showToast('success', 'Subtipología guardada.');
+          subForm.reset();
+          document.getElementById('sub-id').value = '';
+          document.getElementById('sub-cancel-edit').classList.add('hidden');
+          cargarVistaConfig();
+        });
+      });
+    }
+
+    var btnSubCancel = document.getElementById('sub-cancel-edit');
+    if (btnSubCancel) {
+      btnSubCancel.addEventListener('click', function () {
+        document.getElementById('subtipologia-form').reset();
+        document.getElementById('sub-id').value = '';
+        btnSubCancel.classList.add('hidden');
+      });
+    }
+
+    var btnGen = document.getElementById('btn-tope-general');
+    var btnMan = document.getElementById('btn-tope-manual');
+    if (btnGen && btnMan) {
+      btnGen.addEventListener('click', function () { setModoTopePersona('GENERAL'); });
+      btnMan.addEventListener('click', function () { setModoTopePersona('MANUAL'); });
+    }
+
+    var perForm = document.getElementById('persona-form');
+    if (perForm) {
+      perForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        callServer('guardarPersona', AppState.token, {
+          ID: document.getElementById('per-id').value.trim(),
+          Nombre: document.getElementById('per-nombre').value.trim(),
+          Contacto: document.getElementById('per-contacto').value.trim(),
+          TipoTope: document.getElementById('per-tipo-tope').value,
+          ObjetivoManual: Number(document.getElementById('per-objetivo-manual').value || 0),
+          Notas: document.getElementById('per-notas').value.trim()
+        }).then(function (res) {
+          if (!res || !res.ok) {
+            showToast('error', (res && res.message) || 'Error al guardar persona.');
+            return;
+          }
+          showToast('success', 'Participante guardado.');
+          perForm.reset();
+          document.getElementById('per-id').value = '';
+          document.getElementById('per-cancel-edit').classList.add('hidden');
+          setModoTopePersona('GENERAL');
+          AppState.resumenCache = null;
+          cargarVistaConfig();
+        });
+      });
+    }
+
+    var btnPerCancel = document.getElementById('per-cancel-edit');
+    if (btnPerCancel) {
+      btnPerCancel.addEventListener('click', function () {
+        document.getElementById('persona-form').reset();
+        document.getElementById('per-id').value = '';
+        btnPerCancel.classList.add('hidden');
+        setModoTopePersona('GENERAL');
+      });
+    }
+
+    var pwdForm = document.getElementById('password-form');
+    if (pwdForm) {
+      pwdForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        callServer('cambiarPassword', AppState.token, document.getElementById('pwd-actual').value, document.getElementById('pwd-nueva').value)
+          .then(function (res) {
+            if (!res || !res.ok) {
+              showToast('error', (res && res.message) || 'No se pudo actualizar la contraseña.');
+              return;
+            }
+            showToast('success', 'Contraseña actualizada.');
+            pwdForm.reset();
+          });
+      });
+    }
+  });
+</script>

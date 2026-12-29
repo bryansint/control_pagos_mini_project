@@ -1,0 +1,318 @@
+<script>
+  var previewDebounce = null;
+  var currentPreviewLineas = [];
+
+  function escapeHtml(str) {
+    return String(str || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function formatMoney(n, moneda) {
+    return Number(n || 0).toFixed(2).replace('.', ',') + ' ' + (moneda === 'EUR' || !moneda ? '€' : moneda);
+  }
+
+  function cargarVistaResumen() {
+    if (!AppState.token) {
+      return;
+    }
+    callServer('listarPersonasResumen', AppState.token)
+      .then(function (res) {
+        if (!res || !res.ok) {
+          showToast('error', (res && res.message) || 'No se pudo cargar el resumen.');
+          return;
+        }
+        AppState.resumenCache = res.data;
+        renderResumen(res.data);
+      })
+      .catch(function (err) {
+        showToast('error', err.message || 'Error al cargar resumen.');
+      });
+  }
+
+  function renderResumen(data) {
+    var moneda = data.moneda || 'EUR';
+    var tot = data.totalesGrupo || {};
+    var personas = data.personas || [];
+    var alDia = personas.filter(function (p) { return p.Faltante <= 0; }).length;
+
+    document.getElementById('kpi-recaudado').textContent = formatMoney(tot.recaudadoTotal, moneda);
+    document.getElementById('kpi-objetivo').textContent = formatMoney(tot.objetivoTotal, moneda);
+    document.getElementById('kpi-faltante').textContent = formatMoney(tot.faltanteTotal, moneda);
+    document.getElementById('kpi-participantes').textContent = alDia + ' / ' + personas.length + ' al día';
+
+    var subContainer = document.getElementById('resumen-subtipologias');
+    var subs = data.progresoSubtipologias || [];
+    if (subs.length === 0) {
+      subContainer.innerHTML = '<p class="text-sm text-slate-400">No hay subtipologías activas. Configúralas en Ajustes Admin.</p>';
+    } else {
+      subContainer.innerHTML = subs.map(function (s) {
+        var pct = s.objetivoGrupo > 0 ? Math.min(100, Math.round((s.recaudado / s.objetivoGrupo) * 100)) : 0;
+        return '<div class="rounded-xl border border-slate-100 bg-slate-50 p-3 space-y-1.5">' +
+          '<div class="flex justify-between text-xs font-semibold text-slate-700">' +
+          '<span>' + escapeHtml(s.prioridad + '. ' + s.nombre) + '</span>' +
+          '<span>' + formatMoney(s.recaudado, moneda) + ' / ' + formatMoney(s.objetivoGrupo, moneda) + '</span>' +
+          '</div>' +
+          '<div class="h-2 rounded-full bg-slate-200 overflow-hidden">' +
+          '<div class="h-full bg-teal-600 rounded-full" style="width:' + pct + '%"></div>' +
+          '</div></div>';
+      }).join('');
+    }
+
+    renderListaPersonasResumen(personas, moneda);
+  }
+
+  function renderListaPersonasResumen(personas, moneda) {
+    var query = (document.getElementById('resumen-search-persona').value || '').trim().toLowerCase();
+    var filtradas = personas.filter(function (p) {
+      return !query || p.Nombre.toLowerCase().indexOf(query) !== -1;
+    });
+
+    var container = document.getElementById('resumen-personas-list');
+    if (filtradas.length === 0) {
+      container.innerHTML = '<p class="text-sm text-slate-400">No hay participantes que coincidan.</p>';
+      return;
+    }
+
+    container.innerHTML = filtradas.map(function (p) {
+      var pct = Math.min(100, Math.round(p.Porcentaje || 0));
+      var badgeClass = p.TipoTope === 'MANUAL'
+        ? 'bg-indigo-50 text-indigo-700 border-indigo-200'
+        : 'bg-slate-100 text-slate-600 border-slate-200';
+      var estadoClass = p.Faltante <= 0 ? 'text-emerald-600' : 'text-amber-600';
+
+      var desgloseHtml = (p.DesgloseSubtipologias || []).map(function (d) {
+        return '<div class="flex justify-between text-xs py-1 border-b border-slate-100 last:border-0">' +
+          '<span class="text-slate-600">' + escapeHtml(d.nombre) + '</span>' +
+          '<span class="font-medium text-slate-800">' + formatMoney(d.pagado, moneda) + ' / ' + formatMoney(d.tope, moneda) + '</span>' +
+          '</div>';
+      }).join('');
+
+      return '<div class="rounded-xl border border-slate-200 p-3.5 space-y-2.5">' +
+        '<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">' +
+          '<div class="flex items-center gap-2 flex-wrap">' +
+            '<span class="font-bold text-sm text-slate-900">' + escapeHtml(p.Nombre) + '</span>' +
+            '<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full border ' + badgeClass + '">' +
+              (p.TipoTope === 'MANUAL' ? 'Manual' : 'General') +
+            '</span>' +
+          '</div>' +
+          '<div class="flex items-center gap-3 text-xs">' +
+            '<span class="text-slate-500">Objetivo: <strong>' + formatMoney(p.ObjetivoAplicado, moneda) + '</strong></span>' +
+            '<span class="text-teal-700">Pagado: <strong>' + formatMoney(p.TotalPagado, moneda) + '</strong></span>' +
+            '<span class="' + estadoClass + '">Falta: <strong>' + formatMoney(p.Faltante, moneda) + '</strong></span>' +
+          '</div>' +
+        '</div>' +
+        '<div class="h-2 rounded-full bg-slate-100 overflow-hidden">' +
+          '<div class="h-full ' + (p.Faltante <= 0 ? 'bg-emerald-500' : 'bg-teal-600') + ' rounded-full" style="width:' + pct + '%"></div>' +
+        '</div>' +
+        '<div class="flex flex-wrap items-center justify-between gap-2 pt-1">' +
+          '<details class="text-xs text-slate-600 flex-1 min-w-[200px]">' +
+            '<summary class="cursor-pointer font-medium text-slate-500 hover:text-slate-800">Ver desglose por subtipología</summary>' +
+            '<div class="mt-2 bg-slate-50 rounded-lg p-2.5">' + (desgloseHtml || 'Sin subtipologías') + '</div>' +
+          '</details>' +
+          '<div class="flex gap-2">' +
+            '<button type="button" onclick="irARegistrarPago(\'' + escapeHtml(p.ID) + '\')" class="px-3 py-1.5 rounded-lg bg-teal-50 text-teal-700 text-xs font-semibold hover:bg-teal-100 transition">Registrar pago</button>' +
+            '<button type="button" onclick="irAHistorialPersona(\'' + escapeHtml(p.ID) + '\')" class="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold hover:bg-slate-200 transition">Historial</button>' +
+          '</div>' +
+        '</div>' +
+      '</div>';
+    }).join('');
+  }
+
+  function irARegistrarPago(personaId) {
+    navigateTo('pagos');
+    setTimeout(function () {
+      var sel = document.getElementById('pago-persona');
+      if (sel) {
+        sel.value = personaId;
+        actualizarInfoPersonaPago();
+      }
+    }, 50);
+  }
+
+  function irAHistorialPersona(personaId) {
+    navigateTo('historial');
+    setTimeout(function () {
+      var sel = document.getElementById('hist-persona');
+      if (sel) {
+        sel.value = personaId;
+        cargarHistorialPagos();
+      }
+    }, 100);
+  }
+
+  function prepararVistaPagos() {
+    var fechaInput = document.getElementById('pago-fecha');
+    if (fechaInput && !fechaInput.value) {
+      fechaInput.value = new Date().toISOString().slice(0, 10);
+    }
+
+    var cargar = AppState.resumenCache
+      ? Promise.resolve({ ok: true, data: AppState.resumenCache })
+      : callServer('listarPersonasResumen', AppState.token);
+
+    cargar.then(function (res) {
+      if (!res || !res.ok) {
+        return;
+      }
+      AppState.resumenCache = res.data;
+      var sel = document.getElementById('pago-persona');
+      var prevVal = sel.value;
+      var personas = res.data.personas || [];
+      sel.innerHTML = '<option value="">Selecciona una persona...</option>' +
+        personas.map(function (p) {
+          return '<option value="' + escapeHtml(p.ID) + '">' + escapeHtml(p.Nombre) + '</option>';
+        }).join('');
+      if (prevVal) {
+        sel.value = prevVal;
+      }
+      actualizarInfoPersonaPago();
+    });
+  }
+
+  function actualizarInfoPersonaPago() {
+    var sel = document.getElementById('pago-persona');
+    var info = document.getElementById('pago-persona-info');
+    if (!sel || !info || !AppState.resumenCache) {
+      return;
+    }
+    var p = (AppState.resumenCache.personas || []).find(function (item) {
+      return item.ID === sel.value;
+    });
+    info.textContent = p
+      ? 'Objetivo: ' + formatMoney(p.ObjetivoAplicado) + ' · Pagado: ' + formatMoney(p.TotalPagado) + ' · Falta: ' + formatMoney(p.Faltante)
+      : '';
+    programarPreviewPago();
+  }
+
+  function programarPreviewPago() {
+    clearTimeout(previewDebounce);
+    previewDebounce = setTimeout(function () {
+      var personaId = document.getElementById('pago-persona').value;
+      var importe = Number(document.getElementById('pago-importe').value);
+      var listEl = document.getElementById('pago-preview-list');
+      var warnEl = document.getElementById('pago-preview-warning');
+      var totalEl = document.getElementById('pago-preview-total');
+
+      if (!personaId || isNaN(importe) || importe <= 0) {
+        currentPreviewLineas = [];
+        listEl.textContent = 'Selecciona una persona e indica un importe para calcular el reparto.';
+        warnEl.classList.add('hidden');
+        totalEl.textContent = 'Total: 0,00 €';
+        return;
+      }
+
+      callServer('previsualizarDistribucion', AppState.token, personaId, importe)
+        .then(function (res) {
+          if (!res || !res.ok) {
+            listEl.textContent = (res && res.message) || 'No se pudo calcular la vista previa.';
+            return;
+          }
+          currentPreviewLineas = res.data.lineas || [];
+          if (res.data.hayRemanente) {
+            warnEl.textContent = res.data.mensajeRemanente;
+            warnEl.classList.remove('hidden');
+          } else {
+            warnEl.classList.add('hidden');
+          }
+
+          listEl.innerHTML = currentPreviewLineas.map(function (l, idx) {
+            return '<div class="flex items-center justify-between gap-3 bg-white rounded-xl border border-slate-200 px-3 py-2">' +
+              '<div class="min-w-0">' +
+                '<p class="text-xs font-semibold text-slate-800 truncate">' + escapeHtml(l.prioridad + '. ' + l.nombre) + '</p>' +
+                '<p class="text-[11px] text-slate-500">Pendiente previo: ' + formatMoney(l.pendienteAntes) + '</p>' +
+              '</div>' +
+              '<input type="number" step="0.01" min="0" data-preview-idx="' + idx + '" value="' + Number(l.importe).toFixed(2) + '" class="preview-line-input w-28 rounded-lg border border-slate-300 px-2.5 py-1 text-right text-sm font-semibold" />' +
+            '</div>';
+          }).join('');
+
+          document.querySelectorAll('.preview-line-input').forEach(function (inp) {
+            inp.addEventListener('input', actualizarSumaPreviewManual);
+          });
+          actualizarSumaPreviewManual();
+        });
+    }, 250);
+  }
+
+  function actualizarSumaPreviewManual() {
+    var suma = 0;
+    document.querySelectorAll('.preview-line-input').forEach(function (inp) {
+      var idx = Number(inp.getAttribute('data-preview-idx'));
+      var val = Number(inp.value || 0);
+      if (currentPreviewLineas[idx]) {
+        currentPreviewLineas[idx].importe = Math.round(val * 100) / 100;
+      }
+      suma += val;
+    });
+    document.getElementById('pago-preview-total').textContent = 'Total desglose: ' + formatMoney(suma);
+  }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    var searchPersona = document.getElementById('resumen-search-persona');
+    if (searchPersona) {
+      searchPersona.addEventListener('input', function () {
+        if (AppState.resumenCache) {
+          renderListaPersonasResumen(AppState.resumenCache.personas || [], AppState.resumenCache.moneda);
+        }
+      });
+    }
+
+    var btnRefresh = document.getElementById('btn-refresh-resumen');
+    if (btnRefresh) {
+      btnRefresh.addEventListener('click', cargarVistaResumen);
+    }
+
+    var selPersonaPago = document.getElementById('pago-persona');
+    var inpImportePago = document.getElementById('pago-importe');
+    if (selPersonaPago) {
+      selPersonaPago.addEventListener('change', actualizarInfoPersonaPago);
+    }
+    if (inpImportePago) {
+      inpImportePago.addEventListener('input', programarPreviewPago);
+    }
+
+    var pagoForm = document.getElementById('pago-form');
+    if (pagoForm) {
+      pagoForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var submitBtn = document.getElementById('pago-submit');
+        var personaId = document.getElementById('pago-persona').value;
+        var importeTotal = Number(document.getElementById('pago-importe').value);
+        var fechaPago = document.getElementById('pago-fecha').value;
+        var metodoPago = document.getElementById('pago-metodo').value;
+        var concepto = document.getElementById('pago-concepto').value.trim();
+
+        submitBtn.disabled = true;
+        submitBtn.textContent = 'Registrando...';
+
+        callServer('registrarPago', AppState.token, {
+          personaId: personaId,
+          importeTotal: importeTotal,
+          fechaPago: fechaPago,
+          metodoPago: metodoPago,
+          concepto: concepto,
+          distribucionCustom: currentPreviewLineas
+        }).then(function (res) {
+          if (!res || !res.ok) {
+            showToast('error', (res && res.message) || 'No se pudo registrar el pago.');
+            return;
+          }
+          showToast('success', 'Pago registrado correctamente.');
+          AppState.resumenCache = null;
+          pagoForm.reset();
+          document.getElementById('pago-fecha').value = new Date().toISOString().slice(0, 10);
+          document.getElementById('pago-preview-list').textContent = 'Selecciona una persona e indica un importe para calcular el reparto.';
+          currentPreviewLineas = [];
+          prepararVistaPagos();
+        }).catch(function (err) {
+          showToast('error', err.message || 'Error al registrar pago.');
+        }).finally(function () {
+          submitBtn.disabled = false;
+          submitBtn.textContent = 'Confirmar y Registrar Pago';
+        });
+      });
+    }
+  });
+</script>

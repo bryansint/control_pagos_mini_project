@@ -1,0 +1,280 @@
+<script>
+  var SESSION_TIMEOUT_MS = 3600000; // 1 hora
+  var SESSION_STORAGE_KEY = 'cp_session_v1';
+
+  var AppState = {
+    token: null,
+    usuario: null,
+    rol: null,
+    currentTab: 'resumen',
+    configCache: null,
+    resumenCache: null,
+    lastActivityAt: Date.now()
+  };
+
+  /**
+   * Wrapper Promise sobre google.script.run con manejo automático de sesión caducada.
+   */
+  function callServer(methodName) {
+    var args = Array.prototype.slice.call(arguments, 1);
+    return new Promise(function (resolve, reject) {
+      if (typeof google === 'undefined' || !google.script || !google.script.run) {
+        reject(new Error('Entorno google.script.run no disponible.'));
+        return;
+      }
+
+      var runner = google.script.run
+        .withSuccessHandler(function (res) {
+          if (res && res.code === 'UNAUTHORIZED' && AppState.token) {
+            handleSessionExpired('Tu sesión ha expirado por inactividad (1 hora).');
+            reject(new Error(res.message || 'Sesión caducada.'));
+            return;
+          }
+          resolve(res);
+        })
+        .withFailureHandler(function (err) {
+          reject(err);
+        });
+
+      runner[methodName].apply(runner, args);
+    });
+  }
+
+  function saveSessionToStorage() {
+    if (!AppState.token) {
+      sessionStorage.removeItem(SESSION_STORAGE_KEY);
+      return;
+    }
+    sessionStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify({
+      token: AppState.token,
+      usuario: AppState.usuario,
+      rol: AppState.rol,
+      lastActivityAt: AppState.lastActivityAt
+    }));
+  }
+
+  function restoreSessionFromStorage() {
+    try {
+      var raw = sessionStorage.getItem(SESSION_STORAGE_KEY);
+      if (!raw) {
+        return false;
+      }
+      var parsed = JSON.parse(raw);
+      if (!parsed || !parsed.token) {
+        return false;
+      }
+      if (Date.now() - Number(parsed.lastActivityAt || 0) >= SESSION_TIMEOUT_MS) {
+        sessionStorage.removeItem(SESSION_STORAGE_KEY);
+        return false;
+      }
+      AppState.token = parsed.token;
+      AppState.usuario = parsed.usuario;
+      AppState.rol = parsed.rol;
+      AppState.lastActivityAt = Number(parsed.lastActivityAt || Date.now());
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function registerActivity() {
+    if (!AppState.token) {
+      return;
+    }
+    AppState.lastActivityAt = Date.now();
+    saveSessionToStorage();
+  }
+
+  function handleSessionExpired(mensaje) {
+    if (AppState.token) {
+      callServer('cerrarSesion', AppState.token).catch(function () {});
+    }
+    AppState.token = null;
+    AppState.usuario = null;
+    AppState.rol = null;
+    AppState.configCache = null;
+    AppState.resumenCache = null;
+    sessionStorage.removeItem(SESSION_STORAGE_KEY);
+
+    document.getElementById('view-main').classList.add('hidden');
+    document.getElementById('view-login').classList.remove('hidden');
+    if (mensaje) {
+      showToast('warning', mensaje);
+    }
+  }
+
+  function showToast(tipo, mensaje) {
+    var container = document.getElementById('toast-container');
+    if (!container) {
+      return;
+    }
+    var colors = {
+      success: 'bg-emerald-600 text-white',
+      error: 'bg-rose-600 text-white',
+      warning: 'bg-amber-500 text-white',
+      info: 'bg-slate-800 text-white'
+    };
+    var el = document.createElement('div');
+    el.className = 'pointer-events-auto rounded-xl px-4 py-3 text-sm font-medium shadow-lg transition ' + (colors[tipo] || colors.info);
+    el.textContent = mensaje;
+    container.appendChild(el);
+    setTimeout(function () {
+      el.remove();
+    }, 3500);
+  }
+
+  function confirmAction(titulo, mensaje) {
+    return new Promise(function (resolve) {
+      var modal = document.getElementById('confirm-modal');
+      document.getElementById('confirm-modal-title').textContent = titulo || 'Confirmar acción';
+      document.getElementById('confirm-modal-message').textContent = mensaje || '';
+      modal.classList.remove('hidden');
+
+      var btnOk = document.getElementById('confirm-modal-ok');
+      var btnCancel = document.getElementById('confirm-modal-cancel');
+
+      function cleanup(result) {
+        modal.classList.add('hidden');
+        btnOk.removeEventListener('click', onOk);
+        btnCancel.removeEventListener('click', onCancel);
+        resolve(result);
+      }
+      function onOk() { cleanup(true); }
+      function onCancel() { cleanup(false); }
+
+      btnOk.addEventListener('click', onOk);
+      btnCancel.addEventListener('click', onCancel);
+    });
+  }
+
+  function navigateTo(tab) {
+    AppState.currentTab = tab;
+    ['resumen', 'pagos', 'historial', 'config'].forEach(function (name) {
+      var view = document.getElementById('tab-' + name);
+      if (view) {
+        view.classList.toggle('hidden', name !== tab);
+      }
+    });
+
+    document.querySelectorAll('.nav-btn').forEach(function (btn) {
+      var active = btn.getAttribute('data-nav') === tab;
+      btn.className = 'nav-btn px-3 py-1.5 rounded-lg text-sm font-medium transition ' +
+        (active ? 'bg-teal-50 text-teal-700' : 'text-slate-600 hover:bg-slate-100');
+    });
+
+    document.querySelectorAll('.nav-btn-mobile').forEach(function (btn) {
+      var active = btn.getAttribute('data-nav') === tab;
+      btn.className = 'nav-btn-mobile flex flex-col items-center justify-center gap-0.5 text-xs font-medium ' +
+        (active ? 'text-teal-600 font-semibold' : 'text-slate-500');
+    });
+
+    if (tab === 'resumen' && typeof cargarVistaResumen === 'function') {
+      cargarVistaResumen();
+    } else if (tab === 'pagos' && typeof prepararVistaPagos === 'function') {
+      prepararVistaPagos();
+    } else if (tab === 'historial' && typeof cargarVistaHistorial === 'function') {
+      cargarVistaHistorial();
+    } else if (tab === 'config' && typeof cargarVistaConfig === 'function') {
+      cargarVistaConfig();
+    }
+  }
+
+  function enterAuthenticatedApp() {
+    document.getElementById('view-login').classList.add('hidden');
+    document.getElementById('view-main').classList.remove('hidden');
+    var badge = document.getElementById('header-user-badge');
+    if (badge) {
+      badge.textContent = AppState.usuario || 'Admin';
+    }
+    navigateTo('resumen');
+  }
+
+  document.addEventListener('DOMContentLoaded', function () {
+    var form = document.getElementById('login-form');
+    var togglePwd = document.getElementById('toggle-login-password');
+    var pwdInput = document.getElementById('login-password');
+    var loginError = document.getElementById('login-error');
+    var loginSubmit = document.getElementById('login-submit');
+
+    if (togglePwd && pwdInput) {
+      togglePwd.addEventListener('click', function () {
+        var isPwd = pwdInput.type === 'password';
+        pwdInput.type = isPwd ? 'text' : 'password';
+        togglePwd.textContent = isPwd ? 'Ocultar' : 'Mostrar';
+      });
+    }
+
+    if (form) {
+      form.addEventListener('submit', function (e) {
+        e.preventDefault();
+        loginError.classList.add('hidden');
+        loginSubmit.disabled = true;
+        loginSubmit.innerHTML = '<span class="spinner"></span><span>Entrando...</span>';
+
+        var username = document.getElementById('login-username').value.trim();
+        var password = pwdInput.value;
+
+        callServer('loginUsuario', username, password)
+          .then(function (res) {
+            if (!res || !res.ok) {
+              loginError.textContent = (res && res.message) || 'Credenciales incorrectas.';
+              loginError.classList.remove('hidden');
+              return;
+            }
+            AppState.token = res.data.token;
+            AppState.usuario = res.data.usuario;
+            AppState.rol = res.data.rol;
+            AppState.lastActivityAt = Date.now();
+            saveSessionToStorage();
+            pwdInput.value = '';
+            enterAuthenticatedApp();
+          })
+          .catch(function (err) {
+            loginError.textContent = err.message || 'Error al iniciar sesión.';
+            loginError.classList.remove('hidden');
+          })
+          .finally(function () {
+            loginSubmit.disabled = false;
+            loginSubmit.innerHTML = '<span>Entrar</span>';
+          });
+      });
+    }
+
+    document.querySelectorAll('[data-nav]').forEach(function (btn) {
+      btn.addEventListener('click', function () {
+        navigateTo(btn.getAttribute('data-nav'));
+      });
+    });
+
+    var btnLogout = document.getElementById('btn-logout');
+    if (btnLogout) {
+      btnLogout.addEventListener('click', function () {
+        handleSessionExpired('Sesión cerrada.');
+      });
+    }
+
+    // Seguimiento de actividad para caducidad de 1 hora
+    var activityThrottle = null;
+    ['click', 'keydown', 'touchstart', 'scroll'].forEach(function (evtName) {
+      document.addEventListener(evtName, function () {
+        if (activityThrottle) {
+          return;
+        }
+        activityThrottle = setTimeout(function () {
+          activityThrottle = null;
+          registerActivity();
+        }, 5000);
+      }, { passive: true });
+    });
+
+    setInterval(function () {
+      if (AppState.token && (Date.now() - AppState.lastActivityAt >= SESSION_TIMEOUT_MS)) {
+        handleSessionExpired('Tu sesión ha expirado por inactividad (1 hora).');
+      }
+    }, 30000);
+
+    if (restoreSessionFromStorage()) {
+      enterAuthenticatedApp();
+    }
+  });
+</script>

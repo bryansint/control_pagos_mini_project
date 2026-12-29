@@ -1,0 +1,55 @@
+<section id="tab-resumen" class="space-y-6">
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+    <div>
+      <h2 class="text-lg sm:text-xl font-bold text-slate-900">Resumen del Viaje</h2>
+      <p class="text-xs sm:text-sm text-slate-500">Estado económico del grupo y detalle por persona</p>
+    </div>
+    <button id="btn-refresh-resumen" type="button" class="self-start sm:self-auto px-3.5 py-2 rounded-xl bg-white border border-slate-200 text-xs sm:text-sm font-medium text-slate-700 hover:bg-slate-50 transition">
+      Actualizar datos
+    </button>
+  </div>
+
+  <!-- KPIs Globales -->
+  <div class="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <p class="text-xs font-medium text-slate-500">Recaudado Total</p>
+      <p id="kpi-recaudado" class="mt-1 text-xl sm:text-2xl font-bold text-teal-600">0,00 €</p>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <p class="text-xs font-medium text-slate-500">Objetivo Grupo</p>
+      <p id="kpi-objetivo" class="mt-1 text-xl sm:text-2xl font-bold text-slate-900">0,00 €</p>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <p class="text-xs font-medium text-slate-500">Pendiente Total</p>
+      <p id="kpi-faltante" class="mt-1 text-xl sm:text-2xl font-bold text-amber-600">0,00 €</p>
+    </div>
+    <div class="bg-white rounded-2xl border border-slate-200 p-4">
+      <p class="text-xs font-medium text-slate-500">Participantes</p>
+      <p id="kpi-participantes" class="mt-1 text-xl sm:text-2xl font-bold text-slate-900">0 / 0 al día</p>
+    </div>
+  </div>
+
+  <!-- Progreso por Subtipología -->
+  <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3">
+    <h3 class="text-sm font-bold text-slate-900">Progreso por Subtipología</h3>
+    <div id="resumen-subtipologias" class="grid grid-cols-1 md:grid-cols-2 gap-3">
+      <p class="text-sm text-slate-400">Cargando...</p>
+    </div>
+  </div>
+
+  <!-- Listado de Personas -->
+  <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4">
+    <div class="flex items-center justify-between gap-2">
+      <h3 class="text-sm font-bold text-slate-900">Participantes</h3>
+      <input
+        id="resumen-search-persona"
+        type="search"
+        placeholder="Buscar persona..."
+        class="w-44 sm:w-64 rounded-xl border border-slate-300 px-3 py-1.5 text-xs sm:text-sm focus:outline-none focus:ring-2 focus:ring-teal-500"
+      />
+    </div>
+    <div id="resumen-personas-list" class="space-y-3">
+      <p class="text-sm text-slate-400">Cargando...</p>
+    </div>
+  </div>
+</section>

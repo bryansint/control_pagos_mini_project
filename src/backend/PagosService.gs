@@ -1,0 +1,398 @@
+/**
+ * Servicio de pagos: reparto automático por prioridad, registro, edición,
+ * eliminación física completa con auditoría e historial filtrable.
+ */
+
+/**
+ * Calcula la distribución automática de un importe para una persona según prioridades activas.
+ * @param {string} personaId
+ * @param {number} importe
+ * @returns {{ lineas: Array<Object>, hayRemanente: boolean, mensajeRemanente: string }}
+ */
+function calcularDistribucionAutomatica(personaId, importe) {
+  var subtipologias = readSheetObjects(APP_CONFIG.SHEETS.SUBTIPOLOGIAS)
+    .filter(function (s) {
+      return s.Activa === true || String(s.Activa).toUpperCase() === 'TRUE';
+    })
+    .map(function (s) {
+      return {
+        ID: String(s.ID),
+        Nombre: String(s.Nombre),
+        TopePorPersona: round2_(s.TopePorPersona),
+        Prioridad: Number(s.Prioridad || 999)
+      };
+    })
+    .sort(function (a, b) {
+      return a.Prioridad - b.Prioridad;
+    });
+
+  if (subtipologias.length === 0) {
+    throw new Error('No hay subtipologías activas configuradas para repartir el pago.');
+  }
+
+  var pagosPersona = readSheetObjects(APP_CONFIG.SHEETS.PAGOS).filter(function (p) {
+    return String(p.ID_Persona) === String(personaId);
+  });
+
+  var pagadoPorSub = {};
+  pagosPersona.forEach(function (p) {
+    var sid = String(p.ID_Subtipologia);
+    pagadoPorSub[sid] = (pagadoPorSub[sid] || 0) + Number(p.Importe || 0);
+  });
+
+  var restante = round2_(importe);
+  var lineas = [];
+
+  for (var i = 0; i < subtipologias.length; i++) {
+    var sub = subtipologias[i];
+    var yaPagado = round2_(pagadoPorSub[sub.ID] || 0);
+    var pendiente = round2_(Math.max(0, sub.TopePorPersona - yaPagado));
+    var asignado = 0;
+
+    if (restante > 0 && pendiente > 0) {
+      asignado = round2_(Math.min(restante, pendiente));
+      restante = round2_(restante - asignado);
+    }
+
+    lineas.push({
+      idSubtipologia: sub.ID,
+      nombre: sub.Nombre,
+      prioridad: sub.Prioridad,
+      tope: sub.TopePorPersona,
+      yaPagado: yaPagado,
+      pendienteAntes: pendiente,
+      importe: asignado
+    });
+  }
+
+  var hayRemanente = restante > 0;
+  var mensajeRemanente = '';
+  if (hayRemanente && lineas.length > 0) {
+    var ultima = lineas[lineas.length - 1];
+    ultima.importe = round2_(ultima.importe + restante);
+    mensajeRemanente = 'El importe supera el pendiente de todas las subtipologías. El excedente (' +
+      restante.toFixed(2) + ' €) se ha asignado a "' + ultima.nombre + '".';
+    restante = 0;
+  }
+
+  // Ajuste de céntimo residual para cuadrar exactamente con el importe total
+  var sumaActual = round2_(lineas.reduce(function (acc, l) { return acc + l.importe; }, 0));
+  var diff = round2_(round2_(importe) - sumaActual);
+  if (Math.abs(diff) >= 0.01 && lineas.length > 0) {
+    for (var j = lineas.length - 1; j >= 0; j--) {
+      if (lineas[j].importe > 0 || j === 0) {
+        lineas[j].importe = round2_(lineas[j].importe + diff);
+        break;
+      }
+    }
+  }
+
+  return {
+    lineas: lineas,
+    hayRemanente: hayRemanente,
+    mensajeRemanente: mensajeRemanente
+  };
+}
+
+/**
+ * Endpoint para previsualizar el reparto automático antes de confirmar el pago.
+ * @param {string} token
+ * @param {string} personaId
+ * @param {number} importe
+ * @returns {{ ok: boolean, code: string, message: string, data: Object|null }}
+ */
+function previsualizarDistribucion(token, personaId, importe) {
+  var auth = validarSesionAdmin(token, true);
+  if (!auth.ok) {
+    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.UNAUTHORIZED, 'Sesión caducada o no autorizada.', null);
+  }
+
+  var imp = round2_(importe);
+  if (!personaId || isNaN(imp) || imp <= 0) {
+    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, 'Indica una persona y un importe mayor que 0.', null);
+  }
+
+  try {
+    var resultado = calcularDistribucionAutomatica(personaId, imp);
+    return buildResponse(true, APP_CONFIG.RESPONSE_CODES.OK, 'Previsualización calculada.', resultado);
+  } catch (e) {
+    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, e.message, null);
+  }
+}
+
+/**
+ * Registra un ingreso de dinero repartido por subtipologías bajo un mismo ID_Movimiento.
+ * @param {string} token
+ * @param {{ personaId: string, importeTotal: number, fechaPago?: string, metodoPago?: string, concepto?: string, distribucionCustom?: Array<Object> }} pagoPayload
+ * @returns {{ ok: boolean, code: string, message: string, data: Object|null }}
+ */
+function registrarPago(token, pagoPayload) {
+  var auth = validarSesionAdmin(token, true);
+  if (!auth.ok) {
+    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.UNAUTHORIZED, 'Sesión caducada o no autorizada.', null);
+  }
+
+  var payload = pagoPayload || {};
+  var personaId = String(payload.personaId || '').trim();
+  var importeTotal = round2_(payload.importeTotal);
+
+  if (!personaId || isNaN(importeTotal) || importeTotal <= 0) {
+    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, 'Persona e importe mayor que 0 son obligatorios.', null);
+  }
+
+  return withScriptLock(function () {
+    var personas = readSheetObjects(APP_CONFIG.SHEETS.PERSONAS);
+    var existePersona = personas.some(function (p) { return String(p.ID) === personaId; });
+    if (!existePersona) {
+      return buildResponse(false, APP_CONFIG.RESPONSE_CODES.NOT_FOUND, 'La persona seleccionada no existe.', null);
+    }
+
+    var lineasARegistrar = [];
+    if (Array.isArray(payload.distribucionCustom) && payload.distribucionCustom.length > 0) {
+      var sumaCustom = round2_(payload.distribucionCustom.reduce(function (acc, item) {
+        return acc + round2_(item.importe || 0);
+      }, 0));
+      if (Math.abs(sumaCustom - importeTotal) > 0.01) {
+        return buildResponse(
+          false,
+          APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR,
+          'La suma del desglose (' + sumaCustom.toFixed(2) + ') no coincide con el importe total (' + importeTotal.toFixed(2) + ').',
+          null
+        );
+      }
+      lineasARegistrar = payload.distribucionCustom;
+    } else {
+      lineasARegistrar = calcularDistribucionAutomatica(personaId, importeTotal).lineas;
+    }
+
+    var idMovimiento = 'MOV_' + Utilities.getUuid().slice(0, 8);
+    var ahora = new Date();
+    var fechaHoraRegistro = formatDateMadrid(ahora, 'yyyy-MM-dd HH:mm:ss');
+    var fechaPago = String(payload.fechaPago || formatDateMadrid(ahora, 'yyyy-MM-dd')).trim();
+    var metodoPago = String(payload.metodoPago || 'Efectivo').trim();
+    var concepto = String(payload.concepto || '').trim();
+
+    var filasCreadas = [];
+    lineasARegistrar.forEach(function (linea) {
+      var impLinea = round2_(linea.importe || 0);
+      if (impLinea <= 0) {
+        return;
+      }
+      var fila = {
+        ID_Pago: 'PAG_' + Utilities.getUuid().slice(0, 8),
+        ID_Movimiento: idMovimiento,
+        FechaHoraRegistro: fechaHoraRegistro,
+        FechaPago: fechaPago,
+        ID_Persona: personaId,
+        ID_Subtipologia: String(linea.idSubtipologia),
+        Importe: impLinea,
+        MetodoPago: metodoPago,
+        Concepto: concepto,
+        RegistradoPor: auth.usuario
+      };
+      appendSheetObject(APP_CONFIG.SHEETS.PAGOS, fila);
+      filasCreadas.push(fila);
+    });
+
+    registrarAuditoria('INSERT', 'Pago', idMovimiento, auth.usuario, {
+      personaId: personaId,
+      importeTotal: importeTotal,
+      lineas: filasCreadas
+    });
+
+    return buildResponse(true, APP_CONFIG.RESPONSE_CODES.OK, 'Pago registrado correctamente.', {
+      idMovimiento: idMovimiento,
+      lineas: filasCreadas
+    });
+  });
+}
+
+/**
+ * Actualiza un movimiento de pago existente reemplazando sus líneas bajo LockService.
+ * @param {string} token
+ * @param {string} movimientoId
+ * @param {Object} pagoPayload
+ * @returns {{ ok: boolean, code: string, message: string, data: Object|null }}
+ */
+function actualizarPago(token, movimientoId, pagoPayload) {
+  var auth = validarSesionAdmin(token, true);
+  if (!auth.ok) {
+    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.UNAUTHORIZED, 'Sesión caducada o no autorizada.', null);
+  }
+
+  var movId = String(movimientoId || '').trim();
+  if (!movId) {
+    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, 'ID_Movimiento obligatorio.', null);
+  }
+
+  return withScriptLock(function () {
+    var sheet = getRequiredSheet_(APP_CONFIG.SHEETS.PAGOS);
+    var pagos = readSheetObjects(APP_CONFIG.SHEETS.PAGOS);
+    var previas = pagos.filter(function (p) { return String(p.ID_Movimiento) === movId; });
+
+    if (previas.length === 0) {
+      return buildResponse(false, APP_CONFIG.RESPONSE_CODES.NOT_FOUND, 'Movimiento no encontrado.', null);
+    }
+
+    previas.sort(function (a, b) { return b._rowNumber - a._rowNumber; });
+    previas.forEach(function (p) { sheet.deleteRow(p._rowNumber); });
+
+    var payload = pagoPayload || {};
+    var personaId = String(payload.personaId || previas[0].ID_Persona);
+    var importeTotal = round2_(payload.importeTotal);
+    var lineas = Array.isArray(payload.distribucionCustom) && payload.distribucionCustom.length > 0
+      ? payload.distribucionCustom
+      : calcularDistribucionAutomatica(personaId, importeTotal).lineas;
+
+    var ahora = new Date();
+    var fechaHoraRegistro = formatDateMadrid(ahora, 'yyyy-MM-dd HH:mm:ss');
+    var nuevas = [];
+
+    lineas.forEach(function (linea) {
+      var imp = round2_(linea.importe || 0);
+      if (imp <= 0) {
+        return;
+      }
+      var fila = {
+        ID_Pago: 'PAG_' + Utilities.getUuid().slice(0, 8),
+        ID_Movimiento: movId,
+        FechaHoraRegistro: fechaHoraRegistro,
+        FechaPago: String(payload.fechaPago || previas[0].FechaPago),
+        ID_Persona: personaId,
+        ID_Subtipologia: String(linea.idSubtipologia),
+        Importe: imp,
+        MetodoPago: String(payload.metodoPago || previas[0].MetodoPago),
+        Concepto: String(payload.concepto !== undefined ? payload.concepto : previas[0].Concepto),
+        RegistradoPor: auth.usuario
+      };
+      appendSheetObject(APP_CONFIG.SHEETS.PAGOS, fila);
+      nuevas.push(fila);
+    });
+
+    registrarAuditoria('UPDATE', 'Pago', movId, auth.usuario, {
+      antes: previas,
+      despues: nuevas
+    });
+
+    return buildResponse(true, APP_CONFIG.RESPONSE_CODES.OK, 'Movimiento actualizado.', {
+      idMovimiento: movId,
+      lineas: nuevas
+    });
+  });
+}
+
+/**
+ * Elimina físicamente todas las filas de un movimiento de pago y deja snapshot en Auditoria.
+ * @param {string} token
+ * @param {string} movimientoId
+ * @returns {{ ok: boolean, code: string, message: string, data: Object|null }}
+ */
+function eliminarMovimientoPago(token, movimientoId) {
+  var auth = validarSesionAdmin(token, true);
+  if (!auth.ok) {
+    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.UNAUTHORIZED, 'Sesión caducada o no autorizada.', null);
+  }
+
+  var movId = String(movimientoId || '').trim();
+  if (!movId) {
+    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, 'ID_Movimiento obligatorio.', null);
+  }
+
+  return withScriptLock(function () {
+    var sheet = getRequiredSheet_(APP_CONFIG.SHEETS.PAGOS);
+    var pagos = readSheetObjects(APP_CONFIG.SHEETS.PAGOS);
+    var aEliminar = pagos.filter(function (p) {
+      return String(p.ID_Movimiento) === movId;
+    });
+
+    if (aEliminar.length === 0) {
+      return buildResponse(false, APP_CONFIG.RESPONSE_CODES.NOT_FOUND, 'No se encontró el movimiento indicado.', null);
+    }
+
+    aEliminar.sort(function (a, b) {
+      return b._rowNumber - a._rowNumber;
+    });
+
+    aEliminar.forEach(function (p) {
+      sheet.deleteRow(p._rowNumber);
+    });
+
+    registrarAuditoria('DELETE', 'Pago', movId, auth.usuario, {
+      movimientoId: movId,
+      filasEliminadas: aEliminar
+    });
+
+    return buildResponse(true, APP_CONFIG.RESPONSE_CODES.OK, 'Movimiento eliminado permanentemente y auditado.', {
+      idMovimiento: movId,
+      filasEliminadasCount: aEliminar.length
+    });
+  });
+}
+
+/**
+ * Consulta el historial de pagos filtrable por persona, subtipología y rango de fechas.
+ * @param {string} token
+ * @param {{ personaId?: string, subtipologiaId?: string, fechaDesde?: string, fechaHasta?: string }=} filtros
+ * @returns {{ ok: boolean, code: string, message: string, data: Array<Object>|null }}
+ */
+function listarHistorialPagos(token, filtros) {
+  var auth = validarSesionAdmin(token, true);
+  if (!auth.ok) {
+    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.UNAUTHORIZED, 'Sesión caducada o no autorizada.', null);
+  }
+
+  var opts = filtros || {};
+  var personaFiltro = opts.personaId && opts.personaId !== 'TODAS' ? String(opts.personaId).trim() : '';
+  var subFiltro = opts.subtipologiaId && opts.subtipologiaId !== 'TODAS' ? String(opts.subtipologiaId).trim() : '';
+  var fechaDesde = opts.fechaDesde ? String(opts.fechaDesde).trim() : '';
+  var fechaHasta = opts.fechaHasta ? String(opts.fechaHasta).trim() : '';
+
+  var personasMap = {};
+  readSheetObjects(APP_CONFIG.SHEETS.PERSONAS).forEach(function (p) {
+    personasMap[String(p.ID)] = String(p.Nombre || '');
+  });
+
+  var subMap = {};
+  readSheetObjects(APP_CONFIG.SHEETS.SUBTIPOLOGIAS).forEach(function (s) {
+    subMap[String(s.ID)] = String(s.Nombre || '');
+  });
+
+  var pagos = readSheetObjects(APP_CONFIG.SHEETS.PAGOS);
+  var filtrados = pagos.filter(function (p) {
+    if (personaFiltro && String(p.ID_Persona) !== personaFiltro) {
+      return false;
+    }
+    if (subFiltro && String(p.ID_Subtipologia) !== subFiltro) {
+      return false;
+    }
+    var fp = String(p.FechaPago || '');
+    if (fechaDesde && fp < fechaDesde) {
+      return false;
+    }
+    if (fechaHasta && fp > fechaHasta) {
+      return false;
+    }
+    return true;
+  }).map(function (p) {
+    return {
+      idPago: String(p.ID_Pago || ''),
+      idMovimiento: String(p.ID_Movimiento || ''),
+      fechaHoraRegistro: String(p.FechaHoraRegistro || ''),
+      fechaPago: String(p.FechaPago || ''),
+      idPersona: String(p.ID_Persona || ''),
+      personaNombre: personasMap[String(p.ID_Persona)] || '(Persona eliminada)',
+      idSubtipologia: String(p.ID_Subtipologia || ''),
+      subtipologiaNombre: subMap[String(p.ID_Subtipologia)] || '(Subtipología)',
+      importe: round2_(p.Importe),
+      metodoPago: String(p.MetodoPago || ''),
+      concepto: String(p.Concepto || ''),
+      registradoPor: String(p.RegistradoPor || '')
+    };
+  });
+
+  filtrados.sort(function (a, b) {
+    return b.fechaHoraRegistro.localeCompare(a.fechaHoraRegistro);
+  });
+
+  return buildResponse(true, APP_CONFIG.RESPONSE_CODES.OK, 'Historial cargado.', filtrados);
+}
