@@ -53,10 +53,12 @@ Prepara desde cero un ordenador nuevo (o un entorno sin configurar) para trabaja
 ---
 
 ### `deploy_completo.ps1`
-Realiza una comprobación/compilación local del código Apps Script (backend y frontend) y, si todo es correcto, sube **todo** el repositorio a GitHub y despliega el código fuente en Google Apps Script (`clasp push` y opcionalmente `clasp deploy`).
+Realiza una comprobación/compilación local del código Apps Script (backend y frontend) y permite elegir entre:
+- **Deploy completo (100%):** sube todo el repositorio a GitHub y despliega en Google Apps Script (`clasp push` y opcionalmente `clasp deploy`).
+- **Solo Apps Script (rápido):** omite GitHub y despliega únicamente en Google Apps Script (`clasp push` y opcionalmente `clasp deploy`).
 
-- **Cuándo usarlo:** Cada vez que quieras validar los cambios y publicarlos de una sola vez en GitHub y en Google Apps Script.
-- **Parámetros opcionales:** `-EnVentanaNueva`, `-ProyectoDir <ruta>`, `-MensajeCommit "<texto>"`.
+- **Cuándo usarlo:** Cada vez que quieras validar los cambios y publicarlos (ya sea de forma completa en GitHub + Apps Script, o rápidamente solo en Apps Script).
+- **Parámetros opcionales:** `-EnVentanaNueva`, `-ProyectoDir <ruta>`, `-MensajeCommit "<texto>"`, `-Modo <completo|appscript>`.
 - **Flujo paso a paso (6 pasos):**
   1. **Herramientas y configuración:** Comprueba `git`, `node`, `clasp` y valida `.clasp.json` para obtener `scriptId` y `rootDir`.
   2. **Testeo / Compilación (Backend y Frontend):**

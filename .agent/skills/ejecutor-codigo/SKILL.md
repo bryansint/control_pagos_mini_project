@@ -14,11 +14,12 @@ description: >-
 2. **Fidelidad Total a la Arquitectura:**
    - Respeta exactamente la separación `src/backend/*.gs` y `src/frontend/*.html`, el esquema de las 6 hojas de Google Sheets y los contratos `google.script.run`.
    - Frontend en **Vanilla JS modular + Tailwind CSS CDN** (prohibido usar React o JSX).
-3. **Estándar de Calidad (Clean Code):**
+3. **Estándar de Calidad (Clean Code) y UX de Modales:**
    - Código limpio, ordenado, legible y modular; funciones pequeñas con una sola responsabilidad.
    - Reutiliza `SheetsRepo.gs` / `js_core.html`; nunca dupliques lógica.
    - Sin variables sin usar, sin código muerto, comentarios breves explicando el *porqué* cuando aporte valor.
-   - Toda escritura en Sheets debe ir bajo `LockService` y registrar traza exacta en `AuditService.gs`.
+   - Toda escritura en Sheets debe ir bajo `LockService` (`SpreadsheetApp.flush()`) y registrar traza exacta en `AuditService.gs`.
+   - **Frontend UX obligatoria:** validar primero y abrir `#processing-modal` después (jamás tapar una validación/confirmación); esperar a que los datos carguen y pinten antes de ocultar `#processing-modal`; **toda edición debe abrir un modal dedicado (`#edit-*-modal`)**, nunca inline.
 4. **Verificación y Cierre:**
    - Valida sintácticamente todos los `.json`, `.gs`/`.js` y bloques `<script>`/`<style>` de `.html` en `src/` usando `node` (`vm.Script`).
    - **NUNCA ejecutes `clasp` ni `scripts/deploy_completo.ps1`.**

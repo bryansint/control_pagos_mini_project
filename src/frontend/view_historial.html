@@ -4,7 +4,7 @@
       <h2 class="text-lg sm:text-xl font-bold text-slate-900">Historial y Auditoría</h2>
       <p class="text-xs sm:text-sm text-slate-500">Consulta pagos por persona o globales y revisa el registro inmutable de cambios</p>
     </div>
-    <div class="inline-flex rounded-xl bg-slate-200/70 p-1 self-start">
+    <div class="grid grid-cols-2 rounded-xl bg-slate-200/70 p-1 w-full sm:w-auto">
       <button id="subtab-btn-pagos" type="button" class="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold bg-white text-slate-900 shadow-xs">Historial de Pagos</button>
       <button id="subtab-btn-auditoria" type="button" class="px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-slate-600">Auditoría</button>
     </div>
@@ -31,9 +31,9 @@
       </div>
     </div>
 
-    <div class="flex items-center justify-between px-1">
+    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-1">
       <p id="hist-total-label" class="text-xs sm:text-sm font-semibold text-slate-700">Total filtrado: 0,00 €</p>
-      <button id="btn-filtrar-historial" type="button" class="px-3.5 py-1.5 rounded-xl bg-teal-600 text-white text-xs sm:text-sm font-medium hover:bg-teal-700 transition">Aplicar filtros</button>
+      <button id="btn-filtrar-historial" type="button" class="w-full sm:w-auto px-4 py-2.5 sm:py-1.5 rounded-xl bg-teal-600 text-white text-xs sm:text-sm font-medium hover:bg-teal-700 transition">Aplicar filtros</button>
     </div>
 
     <div id="hist-pagos-list" class="space-y-2.5"></div>
@@ -51,8 +51,61 @@
         <option value="LOGIN">LOGIN</option>
       </select>
       <input id="audit-texto" type="search" placeholder="Buscar por usuario, entidad o detalle..." class="flex-1 rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-      <button id="btn-filtrar-auditoria" type="button" class="px-4 py-2 rounded-xl bg-slate-800 text-white text-sm font-medium hover:bg-slate-900 transition">Buscar</button>
+      <button id="btn-filtrar-auditoria" type="button" class="w-full sm:w-auto px-4 py-2.5 sm:py-2 rounded-xl bg-slate-800 text-white text-sm font-medium hover:bg-slate-900 transition">Buscar</button>
     </div>
     <div id="audit-list" class="space-y-2.5"></div>
+  </div>
+
+  <!-- Modal Dedicado de Edición de Pago -->
+  <div id="edit-pago-modal" class="hidden fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs overflow-y-auto modal-backdrop-scroll flex items-start sm:items-center justify-center p-3 sm:p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-xl w-full my-auto max-h-[92dvh] overflow-y-auto p-4 sm:p-6 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold text-slate-900">Editar Movimiento de Pago</h3>
+        <button id="edit-pago-close" type="button" class="text-slate-400 hover:text-slate-700 text-lg font-bold px-2">&times;</button>
+      </div>
+      <form id="edit-pago-form" class="space-y-3">
+        <input id="edit-pago-mov-id" type="hidden" />
+        <input id="edit-pago-persona-id" type="hidden" />
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="edit-pago-importe" class="block text-xs font-semibold text-slate-600 mb-1">Importe total (€)</label>
+            <input id="edit-pago-importe" type="number" inputmode="decimal" step="0.01" min="0.01" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label for="edit-pago-fecha" class="block text-xs font-semibold text-slate-600 mb-1">Fecha del pago</label>
+            <input id="edit-pago-fecha" type="date" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label for="edit-pago-metodo" class="block text-xs font-semibold text-slate-600 mb-1">Método de pago</label>
+            <select id="edit-pago-metodo" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white">
+              <option value="Bizum">Bizum</option>
+              <option value="Efectivo">Efectivo</option>
+              <option value="Transferencia">Transferencia</option>
+              <option value="Otro">Otro</option>
+            </select>
+          </div>
+          <div>
+            <label for="edit-pago-concepto" class="block text-xs font-semibold text-slate-600 mb-1">Concepto</label>
+            <input id="edit-pago-concepto" type="text" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+        </div>
+
+        <div class="rounded-xl border border-slate-200 bg-slate-50 p-3 space-y-2">
+          <div class="flex items-center justify-between gap-2 flex-wrap">
+            <span class="text-xs font-bold text-slate-700">Distribución por partidas</span>
+            <div class="flex items-center gap-2">
+              <span id="edit-pago-total-label" class="text-xs font-semibold text-teal-700">Total: 0,00 €</span>
+              <span id="edit-pago-status-label" class="text-[11px] font-semibold"></span>
+            </div>
+          </div>
+          <div id="edit-pago-lineas-list" class="space-y-2 max-h-60 overflow-y-auto"></div>
+        </div>
+
+        <div class="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
+          <button id="edit-pago-cancel" type="button" class="w-full sm:w-auto px-4 py-2.5 sm:py-2 rounded-xl text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 transition">Cancelar</button>
+          <button id="edit-pago-submit" type="submit" class="w-full sm:w-auto px-5 py-2.5 sm:py-2 rounded-xl text-sm font-semibold text-white bg-teal-600 hover:bg-teal-700 transition disabled:opacity-60">Guardar cambios</button>
+        </div>
+      </form>
+    </div>
   </div>
 </section>

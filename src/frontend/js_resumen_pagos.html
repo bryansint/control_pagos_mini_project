@@ -33,17 +33,136 @@
   }
 
   function renderResumen(data) {
-    var moneda = data.moneda || 'EUR';
-    var tot = data.totalesGrupo || {};
+    if (!Array.isArray(AppState.resumenSelectedPresupuestos)) {
+      AppState.resumenSelectedPresupuestos = [];
+    }
+    renderChipsCategoriasResumen(data);
+    aplicarFiltroCategoriasResumen(data);
+  }
+
+  function renderChipsCategoriasResumen(data) {
+    var container = document.getElementById('resumen-categorias-chips');
+    var countEl = document.getElementById('resumen-categorias-count');
+    if (!container) {
+      return;
+    }
+
+    var presupuestos = data.presupuestos || [];
     var personas = data.personas || [];
-    var alDia = personas.filter(function (p) { return p.Faltante <= 0; }).length;
+    var selected = AppState.resumenSelectedPresupuestos || [];
+    var isAll = selected.length === 0 || selected.length >= presupuestos.length;
 
-    document.getElementById('kpi-recaudado').textContent = formatMoney(tot.recaudadoTotal, moneda);
-    document.getElementById('kpi-objetivo').textContent = formatMoney(tot.objetivoTotal, moneda);
-    document.getElementById('kpi-faltante').textContent = formatMoney(tot.faltanteTotal, moneda);
-    document.getElementById('kpi-participantes').textContent = alDia + ' / ' + personas.length + ' al día';
+    if (countEl) {
+      countEl.textContent = isAll
+        ? 'Mostrando todas (' + presupuestos.length + ')'
+        : 'Mostrando ' + selected.length + ' de ' + presupuestos.length;
+    }
 
-    renderListaPersonasResumen(personas, moneda);
+    var countByPre = {};
+    personas.forEach(function (p) {
+      countByPre[p.ID_Presupuesto] = (countByPre[p.ID_Presupuesto] || 0) + 1;
+    });
+
+    var chipsHtml = '<button type="button" onclick="toggleCategoriaResumen(\'ALL\')" class="px-3 py-2 min-h-[40px] rounded-xl text-xs font-semibold border transition ' +
+      (isAll ? 'bg-teal-600 text-white border-teal-600 shadow-xs' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100') + '">' +
+      'Todas (' + personas.length + ')</button>';
+
+    presupuestos.forEach(function (pre) {
+      var active = !isAll && selected.indexOf(pre.ID) !== -1;
+      var num = countByPre[pre.ID] || 0;
+      chipsHtml += '<button type="button" onclick="toggleCategoriaResumen(\'' + escapeHtml(pre.ID) + '\')" class="px-3 py-2 min-h-[40px] rounded-xl text-xs font-semibold border transition ' +
+        (active ? 'bg-teal-600 text-white border-teal-600 shadow-xs' : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100') + '">' +
+        escapeHtml(pre.Nombre) + ' (' + num + ')</button>';
+    });
+
+    container.innerHTML = chipsHtml;
+  }
+
+  function toggleCategoriaResumen(id) {
+    if (!AppState.resumenCache) {
+      return;
+    }
+    var presupuestos = AppState.resumenCache.presupuestos || [];
+    if (id === 'ALL') {
+      AppState.resumenSelectedPresupuestos = [];
+    } else {
+      var selected = (AppState.resumenSelectedPresupuestos || []).slice();
+      var idx = selected.indexOf(id);
+      if (idx === -1) {
+        selected.push(id);
+      } else {
+        selected.splice(idx, 1);
+      }
+      if (selected.length >= presupuestos.length) {
+        selected = [];
+      }
+      AppState.resumenSelectedPresupuestos = selected;
+    }
+    renderResumen(AppState.resumenCache);
+  }
+
+  function aplicarFiltroCategoriasResumen(data) {
+    var presupuestos = data.presupuestos || [];
+    var allPersonas = data.personas || [];
+    var selected = AppState.resumenSelectedPresupuestos || [];
+    var isAll = selected.length === 0;
+
+    var personasFiltradas = isAll
+      ? allPersonas
+      : allPersonas.filter(function (p) { return selected.indexOf(p.ID_Presupuesto) !== -1; });
+
+    var presupuestosActivos = isAll
+      ? presupuestos
+      : presupuestos.filter(function (pr) { return selected.indexOf(pr.ID) !== -1; });
+
+    var moneda = presupuestosActivos.length === 1 ? (presupuestosActivos[0].Moneda || 'EUR') : (data.moneda || 'EUR');
+    var recaudadoTotal = 0;
+    var objetivoTotal = 0;
+    var faltanteTotal = 0;
+    var alDia = 0;
+
+    personasFiltradas.forEach(function (p) {
+      recaudadoTotal += Number(p.TotalPagado || 0);
+      objetivoTotal += Number(p.ObjetivoAplicado || 0);
+      faltanteTotal += Number(p.Faltante || 0);
+      if (p.Faltante <= 0) {
+        alDia++;
+      }
+    });
+
+    document.getElementById('kpi-recaudado').textContent = formatMoney(recaudadoTotal, moneda);
+    document.getElementById('kpi-objetivo').textContent = formatMoney(objetivoTotal, moneda);
+    document.getElementById('kpi-faltante').textContent = formatMoney(faltanteTotal, moneda);
+    document.getElementById('kpi-participantes').textContent = alDia + ' / ' + personasFiltradas.length + ' al día';
+
+    var desgloseCatEl = document.getElementById('resumen-desglose-categorias');
+    if (desgloseCatEl) {
+      if (presupuestosActivos.length > 1) {
+        desgloseCatEl.classList.remove('hidden');
+        desgloseCatEl.innerHTML = presupuestosActivos.map(function (pr) {
+          var pCat = personasFiltradas.filter(function (p) { return p.ID_Presupuesto === pr.ID; });
+          var rec = pCat.reduce(function (a, p) { return a + Number(p.TotalPagado || 0); }, 0);
+          var obj = pCat.reduce(function (a, p) { return a + Number(p.ObjetivoAplicado || 0); }, 0);
+          var fal = pCat.reduce(function (a, p) { return a + Number(p.Faltante || 0); }, 0);
+          return '<div class="bg-white rounded-2xl border border-slate-200 p-3.5 space-y-1">' +
+            '<div class="flex items-center justify-between gap-2">' +
+              '<span class="text-xs font-bold text-slate-900 truncate">' + escapeHtml(pr.Nombre) + '</span>' +
+              '<span class="text-[11px] text-slate-500">' + pCat.length + ' pers.</span>' +
+            '</div>' +
+            '<div class="flex justify-between text-xs text-slate-600">' +
+              '<span>Recaudado: <strong class="text-teal-700">' + formatMoney(rec, pr.Moneda) + '</strong></span>' +
+              '<span>Falta: <strong class="text-amber-600">' + formatMoney(fal, pr.Moneda) + '</strong></span>' +
+            '</div>' +
+            '<p class="text-[11px] text-slate-400">Objetivo: ' + formatMoney(obj, pr.Moneda) + '</p>' +
+          '</div>';
+        }).join('');
+      } else {
+        desgloseCatEl.classList.add('hidden');
+        desgloseCatEl.innerHTML = '';
+      }
+    }
+
+    renderListaPersonasResumen(personasFiltradas, moneda);
   }
 
   function renderListaPersonasResumen(personas, moneda) {
@@ -97,11 +216,11 @@
               (p.TipoTope === 'MANUAL' ? 'Manual' : 'Presupuesto') +
             '</span>' +
           '</div>' +
-          '<div class="flex items-center gap-3 text-xs flex-wrap">' +
-            '<span class="text-slate-500">Objetivo: <strong>' + formatMoney(p.ObjetivoAplicado, moneda) + '</strong></span>' +
-            '<span class="text-teal-700">Pagado: <strong>' + formatMoney(p.TotalPagado, moneda) + '</strong></span>' +
-            '<span class="' + estadoClass + '">Falta: <strong>' + formatMoney(p.Faltante, moneda) + '</strong></span>' +
-            (p.Excedente > 0 ? '<span class="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-semibold">Excedente: +' + formatMoney(p.Excedente, moneda) + '</span>' : '') +
+          '<div class="grid grid-cols-3 gap-2 sm:flex sm:items-center sm:gap-4 text-xs">' +
+            '<span class="text-slate-500">Objetivo:<br class="sm:hidden"> <strong>' + formatMoney(p.ObjetivoAplicado, moneda) + '</strong></span>' +
+            '<span class="text-teal-700">Pagado:<br class="sm:hidden"> <strong>' + formatMoney(p.TotalPagado, moneda) + '</strong></span>' +
+            '<span class="' + estadoClass + '">Falta:<br class="sm:hidden"> <strong>' + formatMoney(p.Faltante, moneda) + '</strong></span>' +
+            (p.Excedente > 0 ? '<span class="col-span-3 sm:col-span-1 px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-semibold text-center sm:text-left">Excedente: +' + formatMoney(p.Excedente, moneda) + '</span>' : '') +
           '</div>' +
         '</div>' +
         '<div class="h-2 rounded-full bg-slate-100 overflow-hidden">' +
@@ -112,9 +231,9 @@
             '<summary class="cursor-pointer font-medium text-slate-500 hover:text-slate-800">División de su presupuesto por partidas</summary>' +
             '<div class="mt-2 bg-slate-50 rounded-lg p-2.5">' + (desgloseHtml || 'Sin partidas configuradas') + '</div>' +
           '</details>' +
-          '<div class="flex gap-2">' +
-            '<button type="button" onclick="irARegistrarPago(\'' + escapeHtml(p.ID) + '\')" class="px-3 py-1.5 rounded-lg bg-teal-50 text-teal-700 text-xs font-semibold hover:bg-teal-100 transition">Registrar pago</button>' +
-            '<button type="button" onclick="irAHistorialPersona(\'' + escapeHtml(p.ID) + '\')" class="px-3 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold hover:bg-slate-200 transition">Historial</button>' +
+          '<div class="grid grid-cols-2 sm:flex gap-2 w-full sm:w-auto">' +
+            '<button type="button" onclick="irARegistrarPago(\'' + escapeHtml(p.ID) + '\')" class="px-3 py-2 sm:py-1.5 rounded-lg bg-teal-50 text-teal-700 text-xs font-semibold hover:bg-teal-100 transition text-center">Registrar pago</button>' +
+            '<button type="button" onclick="irAHistorialPersona(\'' + escapeHtml(p.ID) + '\')" class="px-3 py-2 sm:py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold hover:bg-slate-200 transition text-center">Historial</button>' +
           '</div>' +
         '</div>' +
       '</div>';
@@ -272,7 +391,7 @@
           '<p class="text-xs font-semibold text-slate-800 truncate">' + escapeHtml((l.esExcedente ? '' : l.prioridad + '. ') + l.nombre) + badgeExc + '</p>' +
           '<p class="text-[11px] text-slate-500">' + subInfo + '</p>' +
         '</div>' +
-        '<input type="number" step="0.01" min="0" data-preview-idx="' + idx + '" value="' + Number(l.importe).toFixed(2) + '" class="preview-line-input w-28 rounded-lg border border-slate-300 px-2.5 py-1 text-right text-sm font-semibold" />' +
+        '<input type="number" inputmode="decimal" step="0.01" min="0" data-preview-idx="' + idx + '" value="' + Number(l.importe).toFixed(2) + '" class="preview-line-input w-24 sm:w-28 shrink-0 rounded-lg border border-slate-300 px-2.5 py-1.5 sm:py-1 text-right text-sm font-semibold" />' +
       '</div>';
     }).join('');
 
@@ -380,14 +499,16 @@
     if (searchPersona) {
       searchPersona.addEventListener('input', function () {
         if (AppState.resumenCache) {
-          renderListaPersonasResumen(AppState.resumenCache.personas || [], AppState.resumenCache.moneda);
+          aplicarFiltroCategoriasResumen(AppState.resumenCache);
         }
       });
     }
 
     var btnRefresh = document.getElementById('btn-refresh-resumen');
     if (btnRefresh) {
-      btnRefresh.addEventListener('click', cargarVistaResumen);
+      btnRefresh.addEventListener('click', function () {
+        runWithProcessing('Actualizando resumen...', cargarVistaResumen);
+      });
     }
 
     var selPersonaPago = document.getElementById('pago-persona');

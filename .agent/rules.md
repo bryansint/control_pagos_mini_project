@@ -15,6 +15,10 @@
 
 ## 💻 Calidad del Código y Respeto a la Arquitectura
 - **Respeto Estricto a la Arquitectura**: Todo código debe seguir fielmente la estructura de carpetas, módulos, contratos y esquema definidos en `docs/arquitectura.md` y `docs/funcional_tecnico.md`. No improvisar frameworks (por ejemplo, **NO usar React**; usar Vanilla JS modular + Tailwind CDN).
+- **Reglas Obligatorias de UX / Modales (Frontend)**:
+  - **Validar Primero, Cargar Después**: Todas las validaciones de formulario y confirmaciones (`#confirm-modal`) deben ejecutarse **antes** de mostrar `#processing-modal` (o tras cerrarlo completamente). Jamás superponer `#processing-modal` encima de una validación o confirmación.
+  - **Modal de Carga hasta Pintado Real**: En toda carga inicial de vista, refresco, filtro, guardado, edición o eliminación, `#processing-modal` debe permanecer visible hasta que la `Promise` de datos y recarga termine y el DOM se haya pintado (`return` en todas las funciones `cargar*` + `requestAnimationFrame`).
+  - **Toda Edición en Modal Dedicado**: Toda acción **Editar** (Presupuestos, Partidas, Personas, Pagos, etc.) debe abrir su propio modal dedicado (`#edit-*-modal`), nunca editar inline sobre el formulario de creación.
 - **Código Limpio y Ordenado**: Principios de Clean Code, funciones pequeñas y de responsabilidad única, lógica compartida sin duplicación, nombres claros y estructura modular ordenada.
 - **Optimización**: Busca siempre eficiencia en lecturas/escrituras a Google Sheets (batching con `getValues()`, `CacheService`, `LockService`).
 - **Variables**: No declarar variables que no se vayan a utilizar ni dejar código muerto.

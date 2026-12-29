@@ -23,6 +23,6 @@ description: >-
    - **Contexto mínimo a leer** (archivos exactos para no gastar tokens).
    - **Objetivo concreto** y alcance acotado.
    - **Requisitos técnicos y de arquitectura** alineados con `docs/arquitectura.md` y `docs/funcional_tecnico.md`.
-   - **Reglas de Clean Code** (sin duplicación, funciones pequeñas, `LockService`, `AuditService`, sin React).
+   - **Reglas de Clean Code y UX** (sin duplicación, funciones pequeñas, `LockService`, `AuditService`, sin React; validar primero y cargar después, `#processing-modal` hasta pintado real, y **toda edición en modal dedicado**).
    - **Criterios de aceptación** verificables localmente con Node (`vm.Script`).
 3. Mantén `contexto.md`, `docs/funcional_tecnico.md` y `docs/arquitectura.md` sincronizados con cualquier decisión tomada.

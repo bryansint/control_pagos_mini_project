@@ -126,6 +126,21 @@
 
   var processingCount = 0;
 
+  function syncBodyScrollLock() {
+    var hasOpenModal = [
+      'confirm-modal',
+      'processing-modal',
+      'edit-persona-modal',
+      'edit-presupuesto-modal',
+      'edit-subtipologia-modal',
+      'edit-pago-modal'
+    ].some(function (id) {
+      var el = document.getElementById(id);
+      return el && !el.classList.contains('hidden');
+    });
+    document.body.classList.toggle('overflow-hidden', hasOpenModal);
+  }
+
   function showProcessingModal(mensaje) {
     processingCount++;
     var modal = document.getElementById('processing-modal');
@@ -136,6 +151,7 @@
     if (modal) {
       modal.classList.remove('hidden');
     }
+    syncBodyScrollLock();
   }
 
   function hideProcessingModal() {
@@ -145,6 +161,7 @@
       if (modal) {
         modal.classList.add('hidden');
       }
+      syncBodyScrollLock();
     }
   }
 
@@ -154,16 +171,18 @@
     if (modal) {
       modal.classList.add('hidden');
     }
+    syncBodyScrollLock();
   }
 
   function closeAllModals() {
     resetProcessingModal();
-    ['confirm-modal', 'edit-persona-modal'].forEach(function (id) {
+    ['confirm-modal', 'edit-persona-modal', 'edit-presupuesto-modal', 'edit-subtipologia-modal', 'edit-pago-modal'].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) {
         el.classList.add('hidden');
       }
     });
+    syncBodyScrollLock();
   }
 
   function runWithProcessing(mensaje, promiseFn) {
@@ -199,6 +218,7 @@
         modal.classList.add('hidden');
         btnOk.removeEventListener('click', onOk);
         btnCancel.removeEventListener('click', onCancel);
+        syncBodyScrollLock();
         resolve(result);
       }
       function onOk() { cleanup(true); }
@@ -232,13 +252,13 @@
     });
 
     if (tab === 'resumen' && typeof cargarVistaResumen === 'function') {
-      cargarVistaResumen();
+      runWithProcessing('Cargando resumen...', cargarVistaResumen);
     } else if (tab === 'pagos' && typeof prepararVistaPagos === 'function') {
-      prepararVistaPagos();
+      runWithProcessing('Cargando formulario de pago...', prepararVistaPagos);
     } else if (tab === 'historial' && typeof cargarVistaHistorial === 'function') {
-      cargarVistaHistorial();
+      runWithProcessing('Cargando historial...', cargarVistaHistorial);
     } else if (tab === 'config' && typeof cargarVistaConfig === 'function') {
-      cargarVistaConfig();
+      runWithProcessing('Cargando configuración...', cargarVistaConfig);
     }
   }
 

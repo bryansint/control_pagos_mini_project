@@ -70,10 +70,12 @@
             '<p class="text-xs text-slate-500">Fecha pago: ' + escapeHtml(it.fechaPago) + ' · Registro: ' + escapeHtml(it.fechaHoraRegistro) + '</p>' +
             (it.concepto ? '<p class="text-xs text-slate-600">' + escapeHtml(it.concepto) + '</p>' : '') +
           '</div>' +
-          '<div class="flex items-center justify-between sm:justify-end gap-2">' +
-            '<span class="text-base font-bold text-slate-900 mr-1">' + formatMoney(it.importe) + '</span>' +
-            '<button type="button" onclick="editarMovimientoUI(\'' + escapeHtml(it.idMovimiento) + '\')" class="px-3 py-1.5 rounded-lg bg-teal-50 text-teal-700 text-xs font-semibold hover:bg-teal-100 transition">Editar</button>' +
-            '<button type="button" onclick="eliminarMovimientoUI(\'' + escapeHtml(it.idMovimiento) + '\')" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-600 text-xs font-semibold hover:bg-rose-100 transition">Eliminar</button>' +
+          '<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2 w-full sm:w-auto">' +
+            '<span class="text-base font-bold text-slate-900 sm:mr-1">' + formatMoney(it.importe) + '</span>' +
+            '<div class="grid grid-cols-2 sm:flex gap-2 w-full sm:w-auto">' +
+              '<button type="button" onclick="editarMovimientoUI(\'' + escapeHtml(it.idMovimiento) + '\')" class="px-3 py-2 sm:py-1.5 rounded-lg bg-teal-50 text-teal-700 text-xs font-semibold hover:bg-teal-100 transition text-center">Editar</button>' +
+              '<button type="button" onclick="eliminarMovimientoUI(\'' + escapeHtml(it.idMovimiento) + '\')" class="px-3 py-2 sm:py-1.5 rounded-lg bg-rose-50 text-rose-600 text-xs font-semibold hover:bg-rose-100 transition text-center">Eliminar</button>' +
+            '</div>' +
           '</div>' +
         '</div>';
       }).join('');
@@ -82,20 +84,102 @@
     });
   }
 
+  var editPagoLineas = [];
+
   function editarMovimientoUI(movimientoId) {
-    runWithProcessing('Cargando distribución del pago...', function () {
+    runWithProcessing('Cargando datos del pago...', function () {
       return callServer('obtenerMovimientoPago', AppState.token, movimientoId).then(function (res) {
         if (!res || !res.ok || !res.data) {
           showToast('error', (res && res.message) || 'No se pudo cargar el movimiento.');
           return;
         }
-        AppState.editingMovimientoId = movimientoId;
-        AppState.editingMovimientoData = res.data;
-        navigateTo('pagos');
+        var mov = res.data;
+        document.getElementById('edit-pago-mov-id').value = mov.idMovimiento;
+        document.getElementById('edit-pago-persona-id').value = mov.idPersona;
+        document.getElementById('edit-pago-importe').value = Number(mov.importeTotal).toFixed(2);
+        document.getElementById('edit-pago-fecha').value = mov.fechaPago || '';
+        document.getElementById('edit-pago-metodo').value = mov.metodoPago || 'Bizum';
+        document.getElementById('edit-pago-concepto').value = mov.concepto || '';
+        renderEditPagoLineas(mov.lineas || []);
+        document.getElementById('edit-pago-modal').classList.remove('hidden');
       }).catch(function (err) {
         showToast('error', err.message || 'Error al cargar el movimiento.');
       });
     });
+  }
+
+  function renderEditPagoLineas(lineas) {
+    editPagoLineas = lineas || [];
+    var listEl = document.getElementById('edit-pago-lineas-list');
+    listEl.innerHTML = editPagoLineas.map(function (l, idx) {
+      l._prevImporte = Number(l.importe || 0);
+      var subInfo = l.esExcedente ? 'Excedente' : 'Máx. pendiente: ' + formatMoney(l.pendienteAntes);
+      return '<div class="flex items-center justify-between gap-2 bg-white rounded-xl border border-slate-200 px-3 py-2">' +
+        '<div class="min-w-0">' +
+          '<p class="text-xs font-semibold text-slate-800 truncate">' + escapeHtml(l.nombre) + '</p>' +
+          '<p class="text-[11px] text-slate-500">' + subInfo + '</p>' +
+        '</div>' +
+        '<input type="number" inputmode="decimal" step="0.01" min="0" data-edit-pago-idx="' + idx + '" value="' + Number(l.importe).toFixed(2) + '" class="edit-pago-line-input w-24 shrink-0 rounded-lg border border-slate-300 px-2 py-1.5 sm:py-1 text-right text-sm font-semibold" />' +
+      '</div>';
+    }).join('');
+
+    document.querySelectorAll('.edit-pago-line-input').forEach(function (inp) {
+      inp.addEventListener('change', onEditPagoLineChange);
+      inp.addEventListener('input', actualizarSumaEditPago);
+    });
+    actualizarSumaEditPago();
+  }
+
+  function onEditPagoLineChange(e) {
+    var inp = e.target;
+    var idx = Number(inp.getAttribute('data-edit-pago-idx'));
+    var linea = editPagoLineas[idx];
+    if (!linea) {
+      return;
+    }
+    var val = Math.round(Number(inp.value || 0) * 100) / 100;
+    if (!linea.esExcedente && val > linea.pendienteAntes + 0.01) {
+      showToast('error', 'La partida "' + linea.nombre + '" supera su máximo pendiente (' + formatMoney(linea.pendienteAntes) + ').');
+      linea.importe = linea._prevImporte || 0;
+      inp.value = Number(linea.importe).toFixed(2);
+    } else {
+      linea.importe = val;
+      linea._prevImporte = val;
+    }
+    actualizarSumaEditPago();
+  }
+
+  function actualizarSumaEditPago() {
+    var suma = 0;
+    document.querySelectorAll('.edit-pago-line-input').forEach(function (inp) {
+      var idx = Number(inp.getAttribute('data-edit-pago-idx'));
+      var val = Number(inp.value || 0);
+      if (editPagoLineas[idx]) {
+        editPagoLineas[idx].importe = Math.round(val * 100) / 100;
+      }
+      suma += val;
+    });
+    suma = Math.round(suma * 100) / 100;
+    var impTotal = Math.round(Number(document.getElementById('edit-pago-importe').value || 0) * 100) / 100;
+    var diff = Math.round((suma - impTotal) * 100) / 100;
+    document.getElementById('edit-pago-total-label').textContent = 'Total: ' + formatMoney(suma);
+    var statusEl = document.getElementById('edit-pago-status-label');
+    var submitBtn = document.getElementById('edit-pago-submit');
+    if (Math.abs(diff) <= 0.01) {
+      statusEl.textContent = 'Cuadrado';
+      statusEl.className = 'text-[11px] font-semibold text-emerald-600';
+      submitBtn.disabled = false;
+    } else {
+      statusEl.textContent = diff > 0 ? 'Sobran ' + formatMoney(diff) : 'Faltan ' + formatMoney(Math.abs(diff));
+      statusEl.className = 'text-[11px] font-semibold text-rose-600';
+      submitBtn.disabled = true;
+    }
+  }
+
+  function cerrarModalEditPago() {
+    document.getElementById('edit-pago-modal').classList.add('hidden');
+    document.getElementById('edit-pago-form').reset();
+    editPagoLineas = [];
   }
 
   function eliminarMovimientoUI(movimientoId) {
@@ -195,9 +279,9 @@
           '<p class="font-semibold text-sm text-slate-900">' + escapeHtml(p.Nombre) + ' <span class="text-xs font-normal text-slate-500">(' + formatMoney(p.TopeTotal, p.Moneda) + ' / persona)</span></p>' +
           (p.Descripcion ? '<p class="text-xs text-slate-500">' + escapeHtml(p.Descripcion) + '</p>' : '') +
         '</div>' +
-        '<div class="flex gap-1.5">' +
-          '<button type="button" onclick="editarPresupuestoUI(\'' + escapeHtml(p.ID) + '\')" class="px-2.5 py-1 rounded-lg bg-teal-50 text-teal-700 text-xs font-semibold">Editar</button>' +
-          '<button type="button" onclick="eliminarPresupuestoUI(\'' + escapeHtml(p.ID) + '\')" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-600 text-xs font-semibold">Eliminar</button>' +
+        '<div class="grid grid-cols-2 sm:flex gap-2 w-full sm:w-auto">' +
+          '<button type="button" onclick="editarPresupuestoUI(\'' + escapeHtml(p.ID) + '\')" class="px-2.5 py-2 sm:py-1 rounded-lg bg-teal-50 text-teal-700 text-xs font-semibold text-center">Editar</button>' +
+          '<button type="button" onclick="eliminarPresupuestoUI(\'' + escapeHtml(p.ID) + '\')" class="px-2.5 py-2 sm:py-1 rounded-lg bg-rose-50 text-rose-600 text-xs font-semibold text-center">Eliminar</button>' +
         '</div>' +
       '</div>';
     }).join('');
@@ -273,11 +357,11 @@
           '<span class="text-xs text-slate-500">(' + formatMoney(s.TopePorPersona, pre.Moneda) + ')</span>' +
           (!s.Activa ? '<span class="text-[11px] px-2 py-0.5 rounded-full bg-slate-100 text-slate-500">Inactiva</span>' : '') +
         '</div>' +
-        '<div class="flex items-center gap-1.5">' +
-          '<button type="button" onclick="moverPrioridadSub(\'' + escapeHtml(pre.ID) + '\', \'' + escapeHtml(s.ID) + '\', -1)" ' + (idx === 0 ? 'disabled' : '') + ' class="px-2 py-1 rounded-lg bg-slate-100 text-xs font-medium disabled:opacity-40">Subir</button>' +
-          '<button type="button" onclick="moverPrioridadSub(\'' + escapeHtml(pre.ID) + '\', \'' + escapeHtml(s.ID) + '\', 1)" ' + (idx === subs.length - 1 ? 'disabled' : '') + ' class="px-2 py-1 rounded-lg bg-slate-100 text-xs font-medium disabled:opacity-40">Bajar</button>' +
-          '<button type="button" onclick="editarSubtipologiaUI(\'' + escapeHtml(s.ID) + '\')" class="px-2.5 py-1 rounded-lg bg-teal-50 text-teal-700 text-xs font-semibold">Editar</button>' +
-          '<button type="button" onclick="eliminarSubtipologiaUI(\'' + escapeHtml(s.ID) + '\')" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-600 text-xs font-semibold">Eliminar</button>' +
+        '<div class="grid grid-cols-4 sm:flex items-center gap-1.5 w-full sm:w-auto">' +
+          '<button type="button" onclick="moverPrioridadSub(\'' + escapeHtml(pre.ID) + '\', \'' + escapeHtml(s.ID) + '\', -1)" ' + (idx === 0 ? 'disabled' : '') + ' class="px-2 py-2 sm:py-1 rounded-lg bg-slate-100 text-xs font-medium disabled:opacity-40 text-center">Subir</button>' +
+          '<button type="button" onclick="moverPrioridadSub(\'' + escapeHtml(pre.ID) + '\', \'' + escapeHtml(s.ID) + '\', 1)" ' + (idx === subs.length - 1 ? 'disabled' : '') + ' class="px-2 py-2 sm:py-1 rounded-lg bg-slate-100 text-xs font-medium disabled:opacity-40 text-center">Bajar</button>' +
+          '<button type="button" onclick="editarSubtipologiaUI(\'' + escapeHtml(s.ID) + '\')" class="px-2.5 py-2 sm:py-1 rounded-lg bg-teal-50 text-teal-700 text-xs font-semibold text-center">Editar</button>' +
+          '<button type="button" onclick="eliminarSubtipologiaUI(\'' + escapeHtml(s.ID) + '\')" class="px-2.5 py-2 sm:py-1 rounded-lg bg-rose-50 text-rose-600 text-xs font-semibold text-center">Eliminar</button>' +
         '</div>' +
       '</div>';
     }).join('');
@@ -288,12 +372,18 @@
     if (!p) {
       return;
     }
-    document.getElementById('pre-id').value = p.ID;
-    document.getElementById('pre-nombre').value = p.Nombre;
-    document.getElementById('pre-tope').value = p.TopeTotal;
-    document.getElementById('pre-moneda').value = p.Moneda || 'EUR';
-    document.getElementById('pre-descripcion').value = p.Descripcion || '';
-    document.getElementById('pre-cancel-edit').classList.remove('hidden');
+    document.getElementById('edit-pre-id').value = p.ID;
+    document.getElementById('edit-pre-nombre').value = p.Nombre;
+    document.getElementById('edit-pre-tope').value = p.TopeTotal;
+    document.getElementById('edit-pre-moneda').value = p.Moneda || 'EUR';
+    document.getElementById('edit-pre-descripcion').value = p.Descripcion || '';
+    document.getElementById('edit-pre-activo').checked = p.Activo !== false;
+    document.getElementById('edit-presupuesto-modal').classList.remove('hidden');
+  }
+
+  function cerrarModalEditPresupuesto() {
+    document.getElementById('edit-presupuesto-modal').classList.add('hidden');
+    document.getElementById('edit-presupuesto-form').reset();
   }
 
   function eliminarPresupuestoUI(id) {
@@ -373,11 +463,22 @@
     if (!s) {
       return;
     }
-    document.getElementById('sub-id').value = s.ID;
-    document.getElementById('sub-presupuesto-select').value = s.ID_Presupuesto;
-    document.getElementById('sub-nombre').value = s.Nombre;
-    document.getElementById('sub-tope').value = s.TopePorPersona;
-    document.getElementById('sub-cancel-edit').classList.remove('hidden');
+    var presupuestos = (AppState.configCache && AppState.configCache.presupuestos) || [];
+    var selEdit = document.getElementById('edit-sub-presupuesto');
+    selEdit.innerHTML = presupuestos.map(function (pr) {
+      return '<option value="' + escapeHtml(pr.ID) + '">' + escapeHtml(pr.Nombre) + '</option>';
+    }).join('');
+    document.getElementById('edit-sub-id').value = s.ID;
+    selEdit.value = s.ID_Presupuesto;
+    document.getElementById('edit-sub-nombre').value = s.Nombre;
+    document.getElementById('edit-sub-tope').value = s.TopePorPersona;
+    document.getElementById('edit-sub-activa').checked = s.Activa !== false;
+    document.getElementById('edit-subtipologia-modal').classList.remove('hidden');
+  }
+
+  function cerrarModalEditSubtipologia() {
+    document.getElementById('edit-subtipologia-modal').classList.add('hidden');
+    document.getElementById('edit-subtipologia-form').reset();
   }
 
   function eliminarSubtipologiaUI(id) {
@@ -428,9 +529,9 @@
           '</div>' +
           (p.Contacto ? '<p class="text-xs text-slate-500">' + escapeHtml(p.Contacto) + '</p>' : '') +
         '</div>' +
-        '<div class="flex gap-1.5">' +
-          '<button type="button" onclick="editarPersonaUI(\'' + escapeHtml(p.ID) + '\')" class="px-2.5 py-1 rounded-lg bg-teal-50 text-teal-700 text-xs font-semibold">Editar</button>' +
-          '<button type="button" onclick="eliminarPersonaUI(\'' + escapeHtml(p.ID) + '\')" class="px-2.5 py-1 rounded-lg bg-rose-50 text-rose-600 text-xs font-semibold">Eliminar</button>' +
+        '<div class="grid grid-cols-2 sm:flex gap-2 w-full sm:w-auto">' +
+          '<button type="button" onclick="editarPersonaUI(\'' + escapeHtml(p.ID) + '\')" class="px-2.5 py-2 sm:py-1 rounded-lg bg-teal-50 text-teal-700 text-xs font-semibold text-center">Editar</button>' +
+          '<button type="button" onclick="eliminarPersonaUI(\'' + escapeHtml(p.ID) + '\')" class="px-2.5 py-2 sm:py-1 rounded-lg bg-rose-50 text-rose-600 text-xs font-semibold text-center">Eliminar</button>' +
         '</div>' +
       '</div>';
     }).join('');
@@ -540,14 +641,14 @@
         document.getElementById('subtab-auditoria').classList.add('hidden');
         btnSubPagos.className = 'px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold bg-white text-slate-900 shadow-xs';
         btnSubAudit.className = 'px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-slate-600';
-        cargarHistorialPagos();
+        runWithProcessing('Cargando historial de pagos...', cargarHistorialPagos);
       });
       btnSubAudit.addEventListener('click', function () {
         document.getElementById('subtab-pagos').classList.add('hidden');
         document.getElementById('subtab-auditoria').classList.remove('hidden');
         btnSubAudit.className = 'px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold bg-white text-slate-900 shadow-xs';
         btnSubPagos.className = 'px-3.5 py-1.5 rounded-lg text-xs sm:text-sm font-semibold text-slate-600';
-        cargarAuditoriaUI();
+        runWithProcessing('Cargando auditoría...', cargarAuditoriaUI);
       });
     }
 
@@ -570,12 +671,16 @@
 
     var btnFiltHist = document.getElementById('btn-filtrar-historial');
     if (btnFiltHist) {
-      btnFiltHist.addEventListener('click', cargarHistorialPagos);
+      btnFiltHist.addEventListener('click', function () {
+        runWithProcessing('Cargando historial de pagos...', cargarHistorialPagos);
+      });
     }
 
     var btnFiltAudit = document.getElementById('btn-filtrar-auditoria');
     if (btnFiltAudit) {
-      btnFiltAudit.addEventListener('click', cargarAuditoriaUI);
+      btnFiltAudit.addEventListener('click', function () {
+        runWithProcessing('Cargando auditoría...', cargarAuditoriaUI);
+      });
     }
 
     var btnNuevoPre = document.getElementById('btn-nuevo-presupuesto');
@@ -778,6 +883,117 @@
             return cargarVistaConfig();
           }).catch(function (err) {
             showToast('error', err.message || 'Error al actualizar participante.');
+          });
+        }).finally(function () {
+          btn.disabled = false;
+          btn.textContent = 'Guardar cambios';
+        });
+      });
+    }
+
+    var editPreForm = document.getElementById('edit-presupuesto-form');
+    if (editPreForm) {
+      document.getElementById('edit-pre-cancel').addEventListener('click', cerrarModalEditPresupuesto);
+      document.getElementById('edit-pre-close').addEventListener('click', cerrarModalEditPresupuesto);
+      editPreForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var btn = document.getElementById('edit-pre-submit');
+        btn.disabled = true;
+        btn.textContent = 'Guardando...';
+        runWithProcessing('Actualizando presupuesto en el Excel...', function () {
+          return callServer('guardarPresupuesto', AppState.token, {
+            ID: document.getElementById('edit-pre-id').value.trim(),
+            Nombre: document.getElementById('edit-pre-nombre').value.trim(),
+            TopeTotal: Number(document.getElementById('edit-pre-tope').value),
+            Moneda: document.getElementById('edit-pre-moneda').value.trim(),
+            Descripcion: document.getElementById('edit-pre-descripcion').value.trim(),
+            Activo: document.getElementById('edit-pre-activo').checked
+          }).then(function (res) {
+            if (!res || !res.ok) {
+              showToast('error', (res && res.message) || 'Error al actualizar presupuesto.');
+              return;
+            }
+            showToast('success', 'Presupuesto actualizado.');
+            cerrarModalEditPresupuesto();
+            AppState.resumenCache = null;
+            return cargarVistaConfig();
+          }).catch(function (err) {
+            showToast('error', err.message || 'Error al actualizar presupuesto.');
+          });
+        }).finally(function () {
+          btn.disabled = false;
+          btn.textContent = 'Guardar cambios';
+        });
+      });
+    }
+
+    var editSubForm = document.getElementById('edit-subtipologia-form');
+    if (editSubForm) {
+      document.getElementById('edit-sub-cancel').addEventListener('click', cerrarModalEditSubtipologia);
+      document.getElementById('edit-sub-close').addEventListener('click', cerrarModalEditSubtipologia);
+      editSubForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var btn = document.getElementById('edit-sub-submit');
+        btn.disabled = true;
+        btn.textContent = 'Guardando...';
+        runWithProcessing('Actualizando partida en el Excel...', function () {
+          return callServer('guardarSubtipologia', AppState.token, {
+            ID: document.getElementById('edit-sub-id').value.trim(),
+            ID_Presupuesto: document.getElementById('edit-sub-presupuesto').value,
+            Nombre: document.getElementById('edit-sub-nombre').value.trim(),
+            TopePorPersona: Number(document.getElementById('edit-sub-tope').value),
+            Activa: document.getElementById('edit-sub-activa').checked
+          }).then(function (res) {
+            if (!res || !res.ok) {
+              showToast('error', (res && res.message) || 'Error al actualizar partida.');
+              return;
+            }
+            showToast('success', 'Partida actualizada.');
+            cerrarModalEditSubtipologia();
+            AppState.resumenCache = null;
+            return cargarVistaConfig();
+          }).catch(function (err) {
+            showToast('error', err.message || 'Error al actualizar partida.');
+          });
+        }).finally(function () {
+          btn.disabled = false;
+          btn.textContent = 'Guardar cambios';
+        });
+      });
+    }
+
+    var editPagoForm = document.getElementById('edit-pago-form');
+    if (editPagoForm) {
+      document.getElementById('edit-pago-cancel').addEventListener('click', cerrarModalEditPago);
+      document.getElementById('edit-pago-close').addEventListener('click', cerrarModalEditPago);
+      document.getElementById('edit-pago-importe').addEventListener('input', actualizarSumaEditPago);
+      editPagoForm.addEventListener('submit', function (e) {
+        e.preventDefault();
+        var movId = document.getElementById('edit-pago-mov-id').value.trim();
+        var personaId = document.getElementById('edit-pago-persona-id').value.trim();
+        var importeTotal = Number(document.getElementById('edit-pago-importe').value);
+        var btn = document.getElementById('edit-pago-submit');
+        btn.disabled = true;
+        btn.textContent = 'Guardando...';
+        runWithProcessing('Actualizando pago en el Excel...', function () {
+          return callServer('actualizarPago', AppState.token, movId, {
+            personaId: personaId,
+            importeTotal: importeTotal,
+            fechaPago: document.getElementById('edit-pago-fecha').value,
+            metodoPago: document.getElementById('edit-pago-metodo').value,
+            concepto: document.getElementById('edit-pago-concepto').value.trim(),
+            distribucionCustom: editPagoLineas
+          }).then(function (res) {
+            if (!res || !res.ok) {
+              showToast('error', (res && res.message) || 'No se pudo actualizar el pago.');
+              return;
+            }
+            showToast('success', 'Pago actualizado.');
+            cerrarModalEditPago();
+            AppState.resumenCache = null;
+            return cargarHistorialPagos();
+          }).catch(function (err) {
+            showToast('error', err.message || 'Error al actualizar el pago.');
           });
         }).finally(function () {
           btn.disabled = false;

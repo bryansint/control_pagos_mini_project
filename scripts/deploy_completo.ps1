@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Testea (compila) el código Apps Script (backend y frontend), sube todo el repositorio a GitHub (main) y ejecuta clasp push.
 .DESCRIPTION
@@ -9,7 +9,9 @@
 param(
     [switch]$EnVentanaNueva,
     [string]$ProyectoDir = "",
-    [string]$MensajeCommit = ""
+    [string]$MensajeCommit = "",
+    [ValidateSet("", "completo", "appscript")]
+    [string]$Modo = ""
 )
 
 $ErrorActionPreference = "Stop"
@@ -239,10 +241,23 @@ Update-PathSesion
 
 Write-Host ""
 Write-Host "************************************************************" -ForegroundColor Cyan
-Write-Host "   TESTEO + PUSH COMPLETO (GITHUB MAIN & CLASP)" -ForegroundColor White
+Write-Host "   DEPLOY DEL PROYECTO (GITHUB Y/O GOOGLE APPS SCRIPT)" -ForegroundColor White
 Write-Host "   Proyecto: $nombreProyecto" -ForegroundColor Gray
 Write-Host "   Ruta:     $ProyectoResuelto" -ForegroundColor Gray
 Write-Host "************************************************************" -ForegroundColor Cyan
+Write-Host ""
+
+$esDeployCompleto = $true
+if ($Modo -eq "appscript") {
+    $esDeployCompleto = $false
+}
+elseif ($Modo -ne "completo") {
+    $selDeploy = Select-MenuFlechas -Titulo "¿Qué tipo de deploy deseas realizar?" -Opciones @(
+        "Deploy completo (100%)    -> Testeo + Subida a GitHub + Google Apps Script (clasp)",
+        "Solo Apps Script (rápido) -> Testeo + Google Apps Script (clasp), sin subir a GitHub"
+    )
+    $esDeployCompleto = ($selDeploy -eq 0)
+}
 
 $totalPasos = 6
 $huboErrores = $false
@@ -253,7 +268,8 @@ try {
     # ============================================================
     Write-Paso -Numero 1 -Total $totalPasos -Titulo "Verificando herramientas y configuración"
 
-    foreach ($cmd in @("git", "node", "clasp")) {
+    $herramientasReq = if ($esDeployCompleto) { @("git", "node", "clasp") } else { @("node", "clasp") }
+    foreach ($cmd in $herramientasReq) {
         if (-not (Get-Command $cmd -ErrorAction SilentlyContinue)) {
             throw "No se encontró '$cmd' en el PATH. Ejecuta primero 'scripts\preparar_instalacion_local.ps1'."
         }
@@ -279,7 +295,8 @@ try {
     $rootDirRel = if ($claspConfig.rootDir) { $claspConfig.rootDir } else { "." }
     $srcDir = (Resolve-Path (Join-Path $ProyectoResuelto $rootDirRel)).Path
     Write-Ok ".clasp.json válido (scriptId: $($claspConfig.scriptId), rootDir: $rootDirRel)"
-    Add-Informe "Configuración" "OK" "git, node, clasp y .clasp.json listos"
+    $herramientasTexto = if ($esDeployCompleto) { "git, node, clasp y .clasp.json listos" } else { "node, clasp y .clasp.json listos" }
+    Add-Informe "Configuración" "OK" $herramientasTexto
 
     # ============================================================
     # PASO 2: Testeo / Compilación de Backend y Frontend (Apps Script)
@@ -431,9 +448,20 @@ process.exit(errors > 0 ? 1 : 0);
     Add-Informe "Testeo / Compilación" "OK" $resumenTest
 
     # ============================================================
-    # PASO 3: Subida completa al repositorio GitHub
+    # PASO 3: Subida completa al repositorio GitHub (solo en deploy completo)
     # ============================================================
     Write-Paso -Numero 3 -Total $totalPasos -Titulo "Verificación de destino y subida a GitHub"
+
+    if (-not $esDeployCompleto) {
+        Write-Info "Modo 'Solo Apps Script' seleccionado: se omite la subida al repositorio GitHub."
+        Write-Host ""
+        Write-Host "  DESTINO VERIFICADO PARA APPS SCRIPT:" -ForegroundColor Cyan
+        Write-Host "    Carpeta local: $ProyectoResuelto" -ForegroundColor Gray
+        Write-Host "    Apps Script:   $($claspConfig.scriptId) (rootDir: $rootDirRel)" -ForegroundColor Gray
+        Write-Host ""
+        Add-Informe "GitHub" "OMITIDO" "Modo rápido: solo Google Apps Script"
+    }
+    else {
 
     if (-not (Test-Path (Join-Path $ProyectoResuelto ".git"))) {
         Write-Info "Inicializando repositorio Git..."
@@ -529,6 +557,7 @@ process.exit(errors > 0 ? 1 : 0);
 
     Write-Ok "Subida a GitHub ($ramaDestino) completada correctamente."
     Add-Informe "GitHub ($ramaDestino)" "OK" "Push completo en $originUrl"
+    }
 
     # ============================================================
     # PASO 4: Elegir modo de despliegue en Apps Script (/dev vs /exec)

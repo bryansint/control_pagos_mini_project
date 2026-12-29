@@ -231,6 +231,8 @@ function listarPersonasResumen(token) {
 
   var objetivoTotalGrupo = 0;
   var recaudadoTotalGrupo = 0;
+  var faltanteTotalGrupo = 0;
+  var excedenteTotalGrupo = 0;
   var personasPorPresupuesto = {};
 
   var listaPersonas = personas.map(function (p) {
@@ -248,6 +250,8 @@ function listarPersonasResumen(token) {
 
     objetivoTotalGrupo += objetivoAplicado;
     recaudadoTotalGrupo += totalPagado;
+    faltanteTotalGrupo += faltante;
+    excedenteTotalGrupo += excedente;
 
     var subsDePersona = subsPorPresupuesto[preId] || [];
     var desgloseSubtipologias = subsDePersona.map(function (s) {
@@ -310,7 +314,8 @@ function listarPersonasResumen(token) {
       totalPersonas: listaPersonas.length,
       objetivoTotal: round2_(objetivoTotalGrupo),
       recaudadoTotal: round2_(recaudadoTotalGrupo),
-      faltanteTotal: round2_(Math.max(0, objetivoTotalGrupo - recaudadoTotalGrupo)),
+      faltanteTotal: round2_(faltanteTotalGrupo),
+      excedenteTotal: round2_(excedenteTotalGrupo),
       porcentajeGlobal: objetivoTotalGrupo > 0 ? Math.round((recaudadoTotalGrupo / objetivoTotalGrupo) * 1000) / 10 : 0
     },
     progresoSubtipologias: progresoSubtipologias,

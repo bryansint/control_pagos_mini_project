@@ -26,7 +26,7 @@
         </div>
         <div>
           <label for="pre-tope" class="block text-xs font-semibold text-slate-600 mb-1">Tope total / persona</label>
-          <input id="pre-tope" type="number" step="0.01" min="1" required placeholder="500" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          <input id="pre-tope" type="number" inputmode="decimal" step="0.01" min="1" required placeholder="500" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
         </div>
         <div>
           <label for="pre-moneda" class="block text-xs font-semibold text-slate-600 mb-1">Moneda</label>
@@ -52,7 +52,7 @@
           <h3 class="text-sm font-bold text-slate-900">Partidas / Subtipologías del presupuesto</h3>
           <p id="cfg-suma-subtipologias" class="text-xs text-slate-500"></p>
         </div>
-        <select id="sub-presupuesto-select" class="rounded-xl border border-slate-300 px-3 py-1.5 text-sm bg-white font-medium"></select>
+        <select id="sub-presupuesto-select" class="w-full sm:w-auto rounded-xl border border-slate-300 px-3 py-2 sm:py-1.5 text-sm bg-white font-medium"></select>
       </div>
 
       <form id="subtipologia-form" class="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
@@ -63,7 +63,7 @@
         </div>
         <div>
           <label for="sub-tope" class="block text-xs font-semibold text-slate-600 mb-1">Tope / persona (€)</label>
-          <input id="sub-tope" type="number" step="0.01" min="0" required placeholder="150" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          <input id="sub-tope" type="number" inputmode="decimal" step="0.01" min="0" required placeholder="150" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
         </div>
         <div class="flex gap-2">
           <button id="sub-submit" type="submit" class="flex-1 px-4 py-2 rounded-xl bg-slate-800 text-white text-sm font-semibold hover:bg-slate-900 transition disabled:opacity-60">Guardar</button>
@@ -108,7 +108,7 @@
         <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
           <div id="per-manual-wrapper" class="hidden">
             <label for="per-objetivo-manual" class="block text-xs font-semibold text-slate-600 mb-1">Tope manual (€)</label>
-            <input id="per-objetivo-manual" type="number" step="0.01" min="1" placeholder="500" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+            <input id="per-objetivo-manual" type="number" inputmode="decimal" step="0.01" min="1" placeholder="500" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
           </div>
           <div class="sm:col-span-2">
             <label for="per-notas" class="block text-xs font-semibold text-slate-600 mb-1">Notas (opcional)</label>
@@ -125,8 +125,8 @@
   </div>
 
   <!-- Modal Dedicado de Edición de Persona -->
-  <div id="edit-persona-modal" class="hidden fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
-    <div class="bg-white rounded-2xl shadow-xl max-w-lg w-full p-5 sm:p-6 space-y-4">
+  <div id="edit-persona-modal" class="hidden fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs overflow-y-auto modal-backdrop-scroll flex items-start sm:items-center justify-center p-3 sm:p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-lg w-full my-auto max-h-[92dvh] overflow-y-auto p-4 sm:p-6 space-y-4">
       <div class="flex items-center justify-between">
         <h3 class="text-base font-bold text-slate-900">Editar Participante</h3>
         <button id="edit-per-close" type="button" class="text-slate-400 hover:text-slate-700 text-lg font-bold px-2">&times;</button>
@@ -158,15 +158,88 @@
         </div>
         <div id="edit-per-manual-wrapper" class="hidden">
           <label for="edit-per-objetivo-manual" class="block text-xs font-semibold text-slate-600 mb-1">Tope manual (€)</label>
-          <input id="edit-per-objetivo-manual" type="number" step="0.01" min="1" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          <input id="edit-per-objetivo-manual" type="number" inputmode="decimal" step="0.01" min="1" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
         </div>
         <div>
           <label for="edit-per-notas" class="block text-xs font-semibold text-slate-600 mb-1">Notas (opcional)</label>
           <input id="edit-per-notas" type="text" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
         </div>
-        <div class="flex justify-end gap-2 pt-2">
-          <button id="edit-per-cancel" type="button" class="px-4 py-2 rounded-xl text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 transition">Cancelar</button>
-          <button id="edit-per-submit" type="submit" class="px-5 py-2 rounded-xl text-sm font-semibold text-white bg-teal-600 hover:bg-teal-700 transition disabled:opacity-60">Guardar cambios</button>
+        <div class="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
+          <button id="edit-per-cancel" type="button" class="w-full sm:w-auto px-4 py-2.5 sm:py-2 rounded-xl text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 transition">Cancelar</button>
+          <button id="edit-per-submit" type="submit" class="w-full sm:w-auto px-5 py-2.5 sm:py-2 rounded-xl text-sm font-semibold text-white bg-teal-600 hover:bg-teal-700 transition disabled:opacity-60">Guardar cambios</button>
+        </div>
+      </form>
+    </div>
+  </div>
+  <!-- Modal Dedicado de Edición de Presupuesto -->
+  <div id="edit-presupuesto-modal" class="hidden fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs overflow-y-auto modal-backdrop-scroll flex items-start sm:items-center justify-center p-3 sm:p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-lg w-full my-auto max-h-[92dvh] overflow-y-auto p-4 sm:p-6 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold text-slate-900">Editar Presupuesto</h3>
+        <button id="edit-pre-close" type="button" class="text-slate-400 hover:text-slate-700 text-lg font-bold px-2">&times;</button>
+      </div>
+      <form id="edit-presupuesto-form" class="space-y-3">
+        <input id="edit-pre-id" type="hidden" />
+        <div>
+          <label for="edit-pre-nombre" class="block text-xs font-semibold text-slate-600 mb-1">Nombre</label>
+          <input id="edit-pre-nombre" type="text" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="edit-pre-tope" class="block text-xs font-semibold text-slate-600 mb-1">Tope total / persona</label>
+            <input id="edit-pre-tope" type="number" inputmode="decimal" step="0.01" min="1" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label for="edit-pre-moneda" class="block text-xs font-semibold text-slate-600 mb-1">Moneda</label>
+            <input id="edit-pre-moneda" type="text" maxlength="5" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm uppercase" />
+          </div>
+        </div>
+        <div>
+          <label for="edit-pre-descripcion" class="block text-xs font-semibold text-slate-600 mb-1">Descripción (opcional)</label>
+          <input id="edit-pre-descripcion" type="text" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+        </div>
+        <label class="inline-flex items-center gap-2 text-xs font-medium text-slate-700">
+          <input id="edit-pre-activo" type="checkbox" class="rounded border-slate-300 text-teal-600" checked />
+          <span>Presupuesto activo</span>
+        </label>
+        <div class="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
+          <button id="edit-pre-cancel" type="button" class="w-full sm:w-auto px-4 py-2.5 sm:py-2 rounded-xl text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 transition">Cancelar</button>
+          <button id="edit-pre-submit" type="submit" class="w-full sm:w-auto px-5 py-2.5 sm:py-2 rounded-xl text-sm font-semibold text-white bg-teal-600 hover:bg-teal-700 transition disabled:opacity-60">Guardar cambios</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Modal Dedicado de Edición de Partida / Subtipología -->
+  <div id="edit-subtipologia-modal" class="hidden fixed inset-0 z-40 bg-slate-900/50 backdrop-blur-xs overflow-y-auto modal-backdrop-scroll flex items-start sm:items-center justify-center p-3 sm:p-4">
+    <div class="bg-white rounded-2xl shadow-xl max-w-lg w-full my-auto max-h-[92dvh] overflow-y-auto p-4 sm:p-6 space-y-4">
+      <div class="flex items-center justify-between">
+        <h3 class="text-base font-bold text-slate-900">Editar Partida / Subtipología</h3>
+        <button id="edit-sub-close" type="button" class="text-slate-400 hover:text-slate-700 text-lg font-bold px-2">&times;</button>
+      </div>
+      <form id="edit-subtipologia-form" class="space-y-3">
+        <input id="edit-sub-id" type="hidden" />
+        <div>
+          <label for="edit-sub-presupuesto" class="block text-xs font-semibold text-slate-600 mb-1">Presupuesto</label>
+          <select id="edit-sub-presupuesto" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"></select>
+        </div>
+        <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label for="edit-sub-nombre" class="block text-xs font-semibold text-slate-600 mb-1">Nombre de partida</label>
+            <input id="edit-sub-nombre" type="text" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label for="edit-sub-tope" class="block text-xs font-semibold text-slate-600 mb-1">Tope / persona (€)</label>
+            <input id="edit-sub-tope" type="number" inputmode="decimal" step="0.01" min="0" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+        </div>
+        <label class="inline-flex items-center gap-2 text-xs font-medium text-slate-700">
+          <input id="edit-sub-activa" type="checkbox" class="rounded border-slate-300 text-teal-600" checked />
+          <span>Partida activa</span>
+        </label>
+        <div class="flex flex-col-reverse sm:flex-row sm:justify-end gap-2 pt-2">
+          <button id="edit-sub-cancel" type="button" class="w-full sm:w-auto px-4 py-2.5 sm:py-2 rounded-xl text-sm font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 transition">Cancelar</button>
+          <button id="edit-sub-submit" type="submit" class="w-full sm:w-auto px-5 py-2.5 sm:py-2 rounded-xl text-sm font-semibold text-white bg-slate-800 hover:bg-slate-900 transition disabled:opacity-60">Guardar cambios</button>
         </div>
       </form>
     </div>
