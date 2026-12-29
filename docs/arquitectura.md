@@ -24,8 +24,9 @@ control_pagos_mini/
 │   ├── Buenas practicas.md            # Comandos rápidos clasp + GitHub
 │   ├── funcional_tecnico.md           # Stack, reglas de negocio y contratos API
 │   ├── arquitectura.md                # Este documento (estructura, módulos y esquema Sheets)
-│   └── tareas_agente/                 # Plan de ejecución por fases para agentes IA
-│       └── tarea_agente.md            # Plan detallado (4 fases) de implementación y mejoras
+│   └── tareas_agente/                 # Planes de trabajo activos para agentes IA
+│       ├── tarea_agente.md            # Plan activo (análisis por categorías en Resumen y fix Pendiente Total)
+│       └── tarea_agente_2.md          # Plan UX: carga global con modal, validación previa y modales dedicados
 ├── scripts/
 │   ├── deploy_completo.ps1            # Validación Node + GitHub push + clasp push/deploy
 │   ├── preparar_instalacion_local.ps1 # Setup inicial de equipo/repo
@@ -33,24 +34,24 @@ control_pagos_mini/
 └── src/                               # ÚNICA carpeta que sube a Google Apps Script
     ├── appsscript.json                # Manifiesto GAS V8 (Europe/Madrid, Web App)
     ├── backend/                       # Lógica servidor (.gs)
-    │   ├── Config.gs                  # Constantes, nombres de hojas, roles y acceso Spreadsheet
-    │   ├── Main.gs                    # onOpen(), doGet(), include(), inicialización de hojas
-    │   ├── SheetsRepo.gs              # Helpers genéricos de lectura/escritura/LockService sobre Sheets
-    │   ├── AuditService.gs            # Registro inmutable de eventos en hoja Auditoria
+    │   ├── Config.gs                  # Constantes, cabeceras de 7 hojas, roles y acceso Spreadsheet
+    │   ├── Main.gs                    # onOpen(), doGet(), include(), ensureSchemaReady() y auto-sync
+    │   ├── SheetsRepo.gs              # Lectura/escritura dinámica, LockService, flush() y serializeSheetDate()
+    │   ├── AuditService.gs            # Registro inmutable y consulta serializada de hoja Auditoria
     │   ├── AuthService.gs             # Login, SHA-256+salt, token temporal 1h en CacheService
-    │   ├── ConfigService.gs           # Tope global y CRUD/prioridades de Subtipologias
-    │   ├── PersonasService.gs         # CRUD Personas (tope General/Manual) y cálculo de saldos
-    │   └── PagosService.gs            # Registro, distribución por prioridad, edición, borrado e historial
+    │   ├── ConfigService.gs           # CRUD Presupuestos, Subtipologias y reordenamiento de prioridades
+    │   ├── PersonasService.gs         # CRUD Personas (vinculadas a Presupuesto, General/Manual) y saldos
+    │   └── PagosService.gs            # Reparto por prioridad, control de topes, Excedente, edición e historial
     └── frontend/                      # Interfaz HtmlService (Vanilla JS modular + Tailwind CDN)
-        ├── index.html                 # Shell HTML5, Tailwind CDN, inclusión de parciales
-        ├── styles.html                # CSS complementario (<style>)
+        ├── index.html                 # Shell HTML5, Tailwind CDN, barra móvil con iconos, modales globales
+        ├── styles.html                # CSS mobile-first (inputs 16px <640px, safe-bottom, spinner)
         ├── view_login.html            # Parcial HTML: pantalla de acceso
         ├── view_perfil.html           # Parcial HTML: Mi Perfil (datos de usuario y cambio de clave)
-        ├── view_resumen.html          # Parcial HTML: KPIs y estado por persona/subtipología
-        ├── view_pagos.html            # Parcial HTML: registrar pago + vista previa de reparto
-        ├── view_historial.html        # Parcial HTML: historial filtrable + visor de Auditoría
-        ├── view_config.html           # Parcial HTML: Configuración Pagos (sub-tabs Presupuestos y Personas)
-        ├── js_core.html               # Parcial JS (<script>): AppState, callServer, sesión 1h, toasts, router
+        ├── view_resumen.html          # Parcial HTML: selector de categorías, KPIs y detalle por persona
+        ├── view_pagos.html            # Parcial HTML: registrar pago + vista previa con control de topes
+        ├── view_historial.html        # Parcial HTML: historial filtrable, Auditoría y #edit-pago-modal
+        ├── view_config.html           # Parcial HTML: Configuración Pagos + modales #edit-presupuesto/subtipologia/persona
+        ├── js_core.html               # Parcial JS (<script>): AppState, callServer, sesión 1h, closeAllModals, router
         ├── js_resumen_pagos.html      # Parcial JS (<script>): lógica UI de Resumen y Registrar Pago
         └── js_historial_config.html   # Parcial JS (<script>): lógica UI de Historial, Auditoría, Config. Pagos y Perfil
 ```
@@ -59,10 +60,13 @@ control_pagos_mini/
 
 ## 2. Decisiones Clave de Diseño (Por qué está organizado así)
 
-1. **Sin React / Sin JSX:** El validador automático de `scripts/deploy_completo.ps1` compila cada bloque `<script>` inline con `new vm.Script()`. Usar **Vanilla JS modular** dividido por responsabilidad (`js_core.html`, `js_resumen_pagos.html`, `js_historial_config.html`) evita transpiladores, mantiene archivos cortos (~150–250 líneas) y garantiza compatibilidad total con `clasp push`.
-2. **Parciales HTML separados por vista (`view_*.html`):** En lugar de un `index.html` monolítico de 1000+ líneas, cada pestaña vive en su propio parcial insertado con `<?!= include('frontend/view_...'); ?>`. Así una IA que edite "Historial" solo lee `view_historial.html` y `js_historial_config.html`.
-3. **Tailwind CSS vía CDN (`<script src="https://cdn.tailwindcss.com"></script>`):** Permite diseño mobile-first (tarjetas en móvil, tablas en escritorio, barra de navegación inferior/superior adaptable) sin `node_modules` ni compilación CSS.
-4. **Capa `SheetsRepo.gs` compartida:** Centraliza lectura de tablas con cabeceras dinámicas, `LockService` (`waitLock(10000)`), formateo de fechas y mapeo fila ↔ objeto JS, evitando duplicar `getDataRange().getValues()` en cada servicio.
+1. **Sin React / Sin JSX:** El validador automático de `scripts/deploy_completo.ps1` compila cada bloque `<script>` inline con `new vm.Script()`. Usar **Vanilla JS modular** dividido por responsabilidad (`js_core.html`, `js_resumen_pagos.html`, `js_historial_config.html`) evita transpiladores y garantiza compatibilidad total con `clasp push`.
+2. **Parciales HTML separados por vista (`view_*.html`):** Cada pestaña vive en su propio parcial insertado con `<?!= include('frontend/view_...'); ?>`, reduciendo el consumo de tokens al editar una vista concreta.
+3. **Tailwind CSS vía CDN (`<script src="https://cdn.tailwindcss.com"></script>`):** Diseño **Mobile-First** sin `node_modules` ni compilación CSS (`min-h-[100dvh]`, `pb-24` con `safe-bottom`, inputs de `16px` en móvil `<640px`, modales con scroll `max-h-[92dvh]`).
+4. **Reglas de Modales y Portales (Cero Solapamientos):**
+   - **Validar primero, cargar después:** toda validación y confirmación (`#confirm-modal`, `z-50`) ocurre antes de abrir `#processing-modal` (`z-[60]`) o tras cerrarlo; `#toast-container` va en `z-[70]`.
+   - **Toda edición en modal dedicado (`z-40`):** Presupuestos (`#edit-presupuesto-modal`), Partidas (`#edit-subtipologia-modal`), Personas (`#edit-persona-modal`) y Pagos (`#edit-pago-modal`) nunca editan inline en los formularios de alta.
+5. **Capa `SheetsRepo.gs` compartida:** Centraliza lectura por cabeceras dinámicas, `LockService` (`waitLock(10000)` + `SpreadsheetApp.flush()`), serialización de `Date` a `string` (`serializeSheetDate()`) para `google.script.run` y borrado físico con snapshot.
 
 ---
 
@@ -152,9 +156,9 @@ control_pagos_mini/
 
 | Si necesitas trabajar en... | Lee únicamente... |
 |---|---|
-| Acceso, token 1h, contraseñas | `src/backend/AuthService.gs`, `src/frontend/view_login.html`, `src/frontend/js_core.html` |
-| Lectura/escritura de Sheets y locks | `src/backend/Config.gs`, `src/backend/SheetsRepo.gs` |
-| Tope global y prioridades de subtipologías | `src/backend/ConfigService.gs`, `src/frontend/view_config.html`, `src/frontend/js_historial_config.html` |
-| Alta/edición de personas y tope General/Manual | `src/backend/PersonasService.gs`, `src/frontend/view_config.html` |
-| Registro/reparto/borrado de pagos | `src/backend/PagosService.gs`, `src/frontend/view_pagos.html`, `src/frontend/js_resumen_pagos.html` |
-| Historial de pagos y log de auditoría | `src/backend/AuditService.gs`, `src/backend/PagosService.gs`, `src/frontend/view_historial.html` |
+| Acceso, token 1h, Mi Perfil y contraseñas | `src/backend/AuthService.gs`, `src/frontend/view_login.html`, `src/frontend/view_perfil.html`, `src/frontend/js_core.html` |
+| Lectura/escritura, locks, `Date` y auto-sync | `src/backend/Config.gs`, `src/backend/SheetsRepo.gs`, `src/backend/Main.gs` |
+| Presupuestos, partidas y prioridades | `src/backend/ConfigService.gs`, `src/frontend/view_config.html`, `src/frontend/js_historial_config.html` |
+| Alta/edición de personas y Resumen | `src/backend/PersonasService.gs`, `src/frontend/view_resumen.html`, `src/frontend/view_config.html`, `src/frontend/js_resumen_pagos.html` |
+| Registro/reparto/topes/Excedente/edición de pagos | `src/backend/PagosService.gs`, `src/frontend/view_pagos.html`, `src/frontend/js_resumen_pagos.html` |
+| Historial de pagos (`#edit-pago-modal`) y Auditoría | `src/backend/AuditService.gs`, `src/backend/PagosService.gs`, `src/frontend/view_historial.html`, `src/frontend/js_historial_config.html` |
