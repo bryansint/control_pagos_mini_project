@@ -178,13 +178,27 @@
       if (prevVal) {
         sel.value = prevVal;
       }
-      actualizarInfoPersonaPago();
+      if (AppState.editingMovimientoData) {
+        var mov = AppState.editingMovimientoData;
+        AppState.editingMovimientoData = null;
+        sel.value = mov.idPersona;
+        document.getElementById('pago-importe').value = Number(mov.importeTotal).toFixed(2);
+        document.getElementById('pago-fecha').value = mov.fechaPago || '';
+        document.getElementById('pago-metodo').value = mov.metodoPago || 'Bizum';
+        document.getElementById('pago-concepto').value = mov.concepto || '';
+        document.getElementById('pago-submit').textContent = 'Guardar Cambios del Pago';
+        document.getElementById('pago-cancel-edit').classList.remove('hidden');
+        actualizarInfoPersonaPago(true);
+        renderPreviewLineas(mov.lineas || []);
+      } else {
+        actualizarInfoPersonaPago(false);
+      }
     }).catch(function (err) {
       showToast('error', err.message || 'Error al cargar participantes.');
     });
   }
 
-  function actualizarInfoPersonaPago() {
+  function actualizarInfoPersonaPago(skipPreview) {
     var sel = document.getElementById('pago-persona');
     var info = document.getElementById('pago-persona-info');
     if (!sel || !info || !AppState.resumenCache) {
@@ -196,7 +210,9 @@
     info.textContent = p
       ? 'Presupuesto: ' + (p.PresupuestoNombre || '-') + ' · Objetivo: ' + formatMoney(p.ObjetivoAplicado, p.Moneda) + ' · Pagado: ' + formatMoney(p.TotalPagado, p.Moneda) + ' · Falta: ' + formatMoney(p.Faltante, p.Moneda)
       : '';
-    programarPreviewPago();
+    if (!skipPreview) {
+      programarPreviewPago();
+    }
   }
 
   function programarPreviewPago() {
@@ -233,30 +249,84 @@
             warnEl.classList.add('hidden');
           }
 
-          listEl.innerHTML = currentPreviewLineas.map(function (l, idx) {
-            var badgeExc = l.esExcedente
-              ? '<span class="ml-1.5 text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-100 text-indigo-700 font-semibold">Automática / Excedente</span>'
-              : '';
-            var subInfo = l.esExcedente
-              ? 'Saldo sin asignar a partidas específicas'
-              : 'Pendiente previo: ' + formatMoney(l.pendienteAntes);
-            return '<div class="flex items-center justify-between gap-3 bg-white rounded-xl border border-slate-200 px-3 py-2">' +
-              '<div class="min-w-0">' +
-                '<p class="text-xs font-semibold text-slate-800 truncate">' + escapeHtml((l.esExcedente ? '' : l.prioridad + '. ') + l.nombre) + badgeExc + '</p>' +
-                '<p class="text-[11px] text-slate-500">' + subInfo + '</p>' +
-              '</div>' +
-              '<input type="number" step="0.01" min="0" data-preview-idx="' + idx + '" value="' + Number(l.importe).toFixed(2) + '" class="preview-line-input w-28 rounded-lg border border-slate-300 px-2.5 py-1 text-right text-sm font-semibold" />' +
-            '</div>';
-          }).join('');
-
-          document.querySelectorAll('.preview-line-input').forEach(function (inp) {
-            inp.addEventListener('input', actualizarSumaPreviewManual);
-          });
-          actualizarSumaPreviewManual();
+          renderPreviewLineas(res.data.lineas || []);
         }).catch(function (err) {
           listEl.textContent = err.message || 'Error al calcular la vista previa.';
         });
     }, 250);
+  }
+
+  function renderPreviewLineas(lineas) {
+    currentPreviewLineas = lineas || [];
+    var listEl = document.getElementById('pago-preview-list');
+    listEl.innerHTML = currentPreviewLineas.map(function (l, idx) {
+      l._prevImporte = Number(l.importe || 0);
+      var badgeExc = l.esExcedente
+        ? '<span class="ml-1.5 text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-100 text-indigo-700 font-semibold">Automática / Excedente</span>'
+        : '';
+      var subInfo = l.esExcedente
+        ? 'Saldo sin asignar a partidas específicas'
+        : 'Pendiente previo: ' + formatMoney(l.pendienteAntes);
+      return '<div class="flex items-center justify-between gap-3 bg-white rounded-xl border border-slate-200 px-3 py-2">' +
+        '<div class="min-w-0">' +
+          '<p class="text-xs font-semibold text-slate-800 truncate">' + escapeHtml((l.esExcedente ? '' : l.prioridad + '. ') + l.nombre) + badgeExc + '</p>' +
+          '<p class="text-[11px] text-slate-500">' + subInfo + '</p>' +
+        '</div>' +
+        '<input type="number" step="0.01" min="0" data-preview-idx="' + idx + '" value="' + Number(l.importe).toFixed(2) + '" class="preview-line-input w-28 rounded-lg border border-slate-300 px-2.5 py-1 text-right text-sm font-semibold" />' +
+      '</div>';
+    }).join('');
+
+    document.querySelectorAll('.preview-line-input').forEach(function (inp) {
+      inp.addEventListener('change', onPreviewLineChange);
+      inp.addEventListener('input', actualizarSumaPreviewManual);
+    });
+    actualizarSumaPreviewManual();
+  }
+
+  function onPreviewLineChange(e) {
+    var inp = e.target;
+    var idx = Number(inp.getAttribute('data-preview-idx'));
+    var linea = currentPreviewLineas[idx];
+    if (!linea) {
+      return;
+    }
+    var val = Math.round(Number(inp.value || 0) * 100) / 100;
+    if (!linea.esExcedente && val > linea.pendienteAntes + 0.01) {
+      var exceso = Math.round((val - linea.pendienteAntes) * 100) / 100;
+      confirmAction(
+        'Tope de partida superado',
+        'La partida "' + linea.nombre + '" tiene un máximo pendiente de ' + formatMoney(linea.pendienteAntes) +
+        '. ¿Quieres asignar los ' + formatMoney(exceso) + ' restantes a "Excedente"?'
+      ).then(function (enviarAExcedente) {
+        if (enviarAExcedente) {
+          linea.importe = linea.pendienteAntes;
+          linea._prevImporte = linea.pendienteAntes;
+          var excLinea = currentPreviewLineas.find(function (l) { return l.esExcedente; });
+          if (excLinea) {
+            excLinea.importe = Math.round((Number(excLinea.importe || 0) + exceso) * 100) / 100;
+          } else {
+            currentPreviewLineas.push({
+              idSubtipologia: '__AUTO_EXCEDENTE__',
+              nombre: 'Excedente',
+              prioridad: 999,
+              tope: 0,
+              pendienteAntes: 0,
+              esExcedente: true,
+              importe: exceso
+            });
+          }
+          renderPreviewLineas(currentPreviewLineas);
+        } else {
+          linea.importe = linea._prevImporte || 0;
+          inp.value = Number(linea.importe).toFixed(2);
+          actualizarSumaPreviewManual();
+        }
+      });
+      return;
+    }
+    linea.importe = val;
+    linea._prevImporte = val;
+    actualizarSumaPreviewManual();
   }
 
   function actualizarSumaPreviewManual() {
@@ -269,7 +339,40 @@
       }
       suma += val;
     });
+    suma = Math.round(suma * 100) / 100;
+    var importeEntregado = Math.round(Number(document.getElementById('pago-importe').value || 0) * 100) / 100;
+    var diff = Math.round((suma - importeEntregado) * 100) / 100;
+
     document.getElementById('pago-preview-total').textContent = 'Total desglose: ' + formatMoney(suma);
+    var statusEl = document.getElementById('pago-preview-status');
+    var actionsEl = document.getElementById('pago-preview-actions');
+    var btnAjustar = document.getElementById('btn-ajustar-importe-total');
+    var submitBtn = document.getElementById('pago-submit');
+
+    if (Math.abs(diff) <= 0.01) {
+      if (statusEl) {
+        statusEl.textContent = 'Cuadrado';
+        statusEl.className = 'text-[11px] font-semibold text-emerald-600';
+      }
+      if (actionsEl) {
+        actionsEl.classList.add('hidden');
+      }
+      if (submitBtn) {
+        submitBtn.disabled = false;
+      }
+    } else {
+      if (statusEl) {
+        statusEl.textContent = diff > 0 ? 'Sobran ' + formatMoney(diff) : 'Faltan ' + formatMoney(Math.abs(diff));
+        statusEl.className = 'text-[11px] font-semibold text-rose-600';
+      }
+      if (actionsEl && btnAjustar) {
+        btnAjustar.textContent = 'Ajustar "Importe entregado" a ' + formatMoney(suma);
+        actionsEl.classList.remove('hidden');
+      }
+      if (submitBtn) {
+        submitBtn.disabled = true;
+      }
+    }
   }
 
   document.addEventListener('DOMContentLoaded', function () {
@@ -294,6 +397,20 @@
     }
     if (inpImportePago) {
       inpImportePago.addEventListener('input', programarPreviewPago);
+    }
+
+    var btnAjustarTotal = document.getElementById('btn-ajustar-importe-total');
+    if (btnAjustarTotal) {
+      btnAjustarTotal.addEventListener('click', function () {
+        var suma = currentPreviewLineas.reduce(function (acc, l) { return acc + Number(l.importe || 0); }, 0);
+        document.getElementById('pago-importe').value = (Math.round(suma * 100) / 100).toFixed(2);
+        actualizarSumaPreviewManual();
+      });
+    }
+
+    var btnRecalcular = document.getElementById('btn-recalcular-auto');
+    if (btnRecalcular) {
+      btnRecalcular.addEventListener('click', programarPreviewPago);
     }
 
     var pagoForm = document.getElementById('pago-form');

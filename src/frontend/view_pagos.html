@@ -47,9 +47,16 @@
 
     <!-- Vista previa reparto por prioridad -->
     <div class="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3">
-      <div class="flex items-center justify-between gap-2">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
         <h3 class="text-xs sm:text-sm font-bold text-slate-800">Vista previa del reparto por prioridad</h3>
-        <span id="pago-preview-total" class="text-xs font-semibold text-teal-700">Total: 0,00 €</span>
+        <div class="flex items-center gap-2 flex-wrap">
+          <span id="pago-preview-total" class="text-xs font-semibold text-teal-700">Total: 0,00 €</span>
+          <span id="pago-preview-status" class="text-[11px] font-semibold"></span>
+        </div>
+      </div>
+      <div id="pago-preview-actions" class="hidden flex flex-wrap gap-2">
+        <button id="btn-ajustar-importe-total" type="button" class="px-2.5 py-1 rounded-lg bg-amber-100 text-amber-900 text-xs font-semibold hover:bg-amber-200 transition"></button>
+        <button id="btn-recalcular-auto" type="button" class="px-2.5 py-1 rounded-lg bg-slate-200 text-slate-700 text-xs font-semibold hover:bg-slate-300 transition">Recalcular reparto automático</button>
       </div>
       <div id="pago-preview-warning" class="hidden text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2.5 space-y-1.5">
         <p id="pago-preview-warning-text"></p>

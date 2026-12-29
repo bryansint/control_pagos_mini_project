@@ -218,6 +218,140 @@ function previsualizarDistribucion(token, personaId, importe) {
 }
 
 /**
+ * Valida que ninguna partida normal supere su pendiente real antes de guardar/actualizar.
+ * @param {string} personaId
+ * @param {string} presupuestoId
+ * @param {Array<Object>} lineas
+ * @param {string=} excluirMovimientoId
+ * @returns {string|null} Mensaje de error o null si es válido
+ */
+function validarTopesDistribucionCustom_(personaId, presupuestoId, lineas, excluirMovimientoId) {
+  var nombreExc = APP_CONFIG.NOMBRE_SUBTIPOLOGIA_EXCEDENTE.toLowerCase();
+  var subsMap = {};
+  readSheetObjects(APP_CONFIG.SHEETS.SUBTIPOLOGIAS).forEach(function (s) {
+    if (String(s.ID_Presupuesto || 'PRE_DEFAULT').trim() === presupuestoId) {
+      subsMap[String(s.ID)] = {
+        Nombre: String(s.Nombre || ''),
+        TopePorPersona: round2_(s.TopePorPersona),
+        esExcedente: String(s.Nombre || '').trim().toLowerCase() === nombreExc
+      };
+    }
+  });
+
+  var pagadoPorSub = {};
+  readSheetObjects(APP_CONFIG.SHEETS.PAGOS).forEach(function (p) {
+    if (String(p.ID_Persona) !== String(personaId)) {
+      return;
+    }
+    if (excluirMovimientoId && String(p.ID_Movimiento) === String(excluirMovimientoId)) {
+      return;
+    }
+    var sid = String(p.ID_Subtipologia);
+    pagadoPorSub[sid] = (pagadoPorSub[sid] || 0) + Number(p.Importe || 0);
+  });
+
+  for (var i = 0; i < lineas.length; i++) {
+    var l = lineas[i];
+    var imp = round2_(l.importe || 0);
+    if (imp <= 0 || String(l.idSubtipologia) === '__AUTO_EXCEDENTE__') {
+      continue;
+    }
+    var sub = subsMap[String(l.idSubtipologia)];
+    if (!sub || sub.esExcedente) {
+      continue;
+    }
+    var pendiente = round2_(Math.max(0, sub.TopePorPersona - round2_(pagadoPorSub[String(l.idSubtipologia)] || 0)));
+    if (imp > pendiente + 0.01) {
+      return 'La partida "' + sub.Nombre + '" supera su tope pendiente (máximo permitido: ' + pendiente.toFixed(2) + ' €).';
+    }
+  }
+  return null;
+}
+
+/**
+ * Obtiene un movimiento completo con su distribución exacta guardada y el pendiente real de cada partida.
+ * @param {string} token
+ * @param {string} movimientoId
+ * @returns {{ ok: boolean, code: string, message: string, data: Object|null }}
+ */
+function obtenerMovimientoPago(token, movimientoId) {
+  var auth = validarSesionAdmin(token, true);
+  if (!auth.ok) {
+    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.UNAUTHORIZED, 'Sesión caducada o no autorizada.', null);
+  }
+
+  var movId = String(movimientoId || '').trim();
+  if (!movId) {
+    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, 'ID_Movimiento obligatorio.', null);
+  }
+
+  var pagos = readSheetObjects(APP_CONFIG.SHEETS.PAGOS);
+  var filasMov = pagos.filter(function (p) { return String(p.ID_Movimiento) === movId; });
+  if (filasMov.length === 0) {
+    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.NOT_FOUND, 'Movimiento no encontrado.', null);
+  }
+
+  var personaId = String(filasMov[0].ID_Persona);
+  var presupuestoId = String(filasMov[0].ID_Presupuesto || 'PRE_DEFAULT').trim();
+  var nombreExc = APP_CONFIG.NOMBRE_SUBTIPOLOGIA_EXCEDENTE.toLowerCase();
+
+  var pagadoSinEsteMov = {};
+  pagos.forEach(function (p) {
+    if (String(p.ID_Persona) === personaId && String(p.ID_Movimiento) !== movId) {
+      var sid = String(p.ID_Subtipologia);
+      pagadoSinEsteMov[sid] = (pagadoSinEsteMov[sid] || 0) + Number(p.Importe || 0);
+    }
+  });
+
+  var importePorSubEnMov = {};
+  var importeTotal = 0;
+  filasMov.forEach(function (f) {
+    var sid = String(f.ID_Subtipologia);
+    var imp = round2_(f.Importe);
+    importePorSubEnMov[sid] = round2_((importePorSubEnMov[sid] || 0) + imp);
+    importeTotal = round2_(importeTotal + imp);
+  });
+
+  var subs = readSheetObjects(APP_CONFIG.SHEETS.SUBTIPOLOGIAS)
+    .filter(function (s) {
+      return isTruthyFlag(s.Activa) && String(s.ID_Presupuesto || 'PRE_DEFAULT').trim() === presupuestoId;
+    })
+    .map(function (s) {
+      var sid = String(s.ID);
+      var esExc = String(s.Nombre || '').trim().toLowerCase() === nombreExc;
+      var tope = round2_(s.TopePorPersona);
+      var yaPagado = round2_(pagadoSinEsteMov[sid] || 0);
+      return {
+        idSubtipologia: sid,
+        nombre: String(s.Nombre || ''),
+        prioridad: Number(s.Prioridad || 999),
+        tope: tope,
+        yaPagado: yaPagado,
+        pendienteAntes: esExc ? 0 : round2_(Math.max(0, tope - yaPagado)),
+        esExcedente: esExc,
+        importe: round2_(importePorSubEnMov[sid] || 0)
+      };
+    })
+    .sort(function (a, b) {
+      if (a.esExcedente !== b.esExcedente) {
+        return a.esExcedente ? 1 : -1;
+      }
+      return a.prioridad - b.prioridad;
+    });
+
+  return buildResponse(true, APP_CONFIG.RESPONSE_CODES.OK, 'Movimiento cargado.', {
+    idMovimiento: movId,
+    idPersona: personaId,
+    idPresupuesto: presupuestoId,
+    importeTotal: importeTotal,
+    fechaPago: serializeSheetDate(filasMov[0].FechaPago, 'yyyy-MM-dd'),
+    metodoPago: String(filasMov[0].MetodoPago || 'Bizum'),
+    concepto: String(filasMov[0].Concepto || ''),
+    lineas: subs
+  });
+}
+
+/**
  * Registra un ingreso de dinero repartido por subtipologías bajo un mismo ID_Movimiento.
  * @param {string} token
  * @param {{ personaId: string, importeTotal: number, fechaPago?: string, metodoPago?: string, concepto?: string, distribucionCustom?: Array<Object> }} pagoPayload
@@ -264,6 +398,10 @@ function registrarPago(token, pagoPayload) {
             'La suma del desglose (' + sumaCustom.toFixed(2) + ') no coincide con el importe total (' + importeTotal.toFixed(2) + ').',
             null
           );
+        }
+        var errTope = validarTopesDistribucionCustom_(personaId, presupuestoId, payload.distribucionCustom, null);
+        if (errTope) {
+          return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, errTope, null);
         }
         lineasARegistrar = payload.distribucionCustom;
       } else {
@@ -352,15 +490,23 @@ function actualizarPago(token, movimientoId, pagoPayload) {
       return buildResponse(false, APP_CONFIG.RESPONSE_CODES.NOT_FOUND, 'Movimiento no encontrado.', null);
     }
 
-    previas.sort(function (a, b) { return b._rowNumber - a._rowNumber; });
-    previas.forEach(function (p) { sheet.deleteRow(p._rowNumber); });
-
     var payload = pagoPayload || {};
     var personaId = String(payload.personaId || previas[0].ID_Persona);
+    var presupuestoId = String(previas[0].ID_Presupuesto || 'PRE_DEFAULT').trim();
     var importeTotal = round2_(payload.importeTotal);
     var lineas = Array.isArray(payload.distribucionCustom) && payload.distribucionCustom.length > 0
       ? payload.distribucionCustom
       : calcularDistribucionAutomatica(personaId, importeTotal).lineas;
+
+    if (Array.isArray(payload.distribucionCustom) && payload.distribucionCustom.length > 0) {
+      var errTopeUpd = validarTopesDistribucionCustom_(personaId, presupuestoId, payload.distribucionCustom, movId);
+      if (errTopeUpd) {
+        return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, errTopeUpd, null);
+      }
+    }
+
+    previas.sort(function (a, b) { return b._rowNumber - a._rowNumber; });
+    previas.forEach(function (p) { sheet.deleteRow(p._rowNumber); });
 
     var ahora = new Date();
     var fechaHoraRegistro = formatDateMadrid(ahora, 'yyyy-MM-dd HH:mm:ss');
@@ -371,13 +517,18 @@ function actualizarPago(token, movimientoId, pagoPayload) {
       if (imp <= 0) {
         return;
       }
+      var subId = String(linea.idSubtipologia || '');
+      if (subId === '__AUTO_EXCEDENTE__') {
+        subId = asegurarSubtipologiaExcedente_(presupuestoId, auth.usuario);
+      }
       var fila = {
         ID_Pago: 'PAG_' + Utilities.getUuid().slice(0, 8),
         ID_Movimiento: movId,
         FechaHoraRegistro: fechaHoraRegistro,
         FechaPago: String(payload.fechaPago || previas[0].FechaPago),
         ID_Persona: personaId,
-        ID_Subtipologia: String(linea.idSubtipologia),
+        ID_Presupuesto: presupuestoId,
+        ID_Subtipologia: subId,
         Importe: imp,
         MetodoPago: String(payload.metodoPago || previas[0].MetodoPago),
         Concepto: String(payload.concepto !== undefined ? payload.concepto : previas[0].Concepto),
