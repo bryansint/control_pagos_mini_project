@@ -52,11 +52,24 @@ function listarAuditoria(token, filtros) {
   var entidadFiltro = opts.entidad ? String(opts.entidad).toLowerCase().trim() : '';
   var textoFiltro = opts.texto ? String(opts.texto).toLowerCase().trim() : '';
 
-  var filtrados = rows.filter(function (ev) {
-    if (accionFiltro && String(ev.Accion || '').toUpperCase() !== accionFiltro) {
+  var mapeados = rows.map(function (ev) {
+    return {
+      ID_Evento: String(ev.ID_Evento || ''),
+      Fecha: serializeSheetDate(ev.Fecha, 'yyyy-MM-dd'),
+      Hora: serializeSheetDate(ev.Hora, 'HH:mm:ss'),
+      Actor: String(ev.Actor || ''),
+      Accion: String(ev.Accion || ''),
+      Entidad: String(ev.Entidad || ''),
+      ID_Entidad: String(ev.ID_Entidad || ''),
+      Detalle: String(ev.Detalle || '')
+    };
+  });
+
+  var filtrados = mapeados.filter(function (ev) {
+    if (accionFiltro && ev.Accion.toUpperCase() !== accionFiltro) {
       return false;
     }
-    if (entidadFiltro && String(ev.Entidad || '').toLowerCase() !== entidadFiltro) {
+    if (entidadFiltro && ev.Entidad.toLowerCase() !== entidadFiltro) {
       return false;
     }
     if (textoFiltro) {
@@ -69,8 +82,8 @@ function listarAuditoria(token, filtros) {
   });
 
   filtrados.sort(function (a, b) {
-    var tsA = String(a.Fecha || '') + ' ' + String(a.Hora || '');
-    var tsB = String(b.Fecha || '') + ' ' + String(b.Hora || '');
+    var tsA = a.Fecha + ' ' + a.Hora;
+    var tsB = b.Fecha + ' ' + b.Hora;
     return tsB.localeCompare(tsA);
   });
 

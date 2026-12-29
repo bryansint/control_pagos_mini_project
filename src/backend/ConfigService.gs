@@ -168,11 +168,13 @@ function guardarPresupuesto(token, presupuestoData) {
 
 /**
  * Elimina un presupuesto si no tiene personas o pagos vinculados.
+ * Si tiene partidas/subtipologías sin pagos, permite borrado en cascada con forzarPartidas = true.
  * @param {string} token
  * @param {string} presupuestoId
+ * @param {boolean=} forzarPartidas
  * @returns {{ ok: boolean, code: string, message: string, data: Object|null }}
  */
-function eliminarPresupuesto(token, presupuestoId) {
+function eliminarPresupuesto(token, presupuestoId, forzarPartidas) {
   var auth = validarSesionAdmin(token, true);
   if (!auth.ok) {
     return buildResponse(false, APP_CONFIG.RESPONSE_CODES.UNAUTHORIZED, 'Sesión caducada o no autorizada.', null);
@@ -194,9 +196,27 @@ function eliminarPresupuesto(token, presupuestoId) {
       return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, 'No se puede eliminar: hay pagos vinculados a este presupuesto.', null);
     }
 
-    var subs = readSheetObjects(APP_CONFIG.SHEETS.SUBTIPOLOGIAS);
-    if (subs.some(function (s) { return String(s.ID_Presupuesto) === id; })) {
-      return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, 'Elimina primero las partidas/subtipologías de este presupuesto.', null);
+    var subs = readSheetObjects(APP_CONFIG.SHEETS.SUBTIPOLOGIAS).filter(function (s) {
+      return String(s.ID_Presupuesto) === id;
+    });
+
+    if (subs.length > 0 && !forzarPartidas) {
+      return buildResponse(
+        false,
+        APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR,
+        'Este presupuesto tiene ' + subs.length + ' partida(s) sin pagos asociados. ¿Deseas eliminar el presupuesto junto con sus partidas?',
+        { requiereConfirmacionPartidas: true, cantidadPartidas: subs.length }
+      );
+    }
+
+    var partidasEliminadas = [];
+    if (subs.length > 0) {
+      var sheetSubs = getRequiredSheet_(APP_CONFIG.SHEETS.SUBTIPOLOGIAS);
+      subs.sort(function (a, b) { return b._rowNumber - a._rowNumber; });
+      subs.forEach(function (s) {
+        sheetSubs.deleteRow(s._rowNumber);
+        partidasEliminadas.push(s);
+      });
     }
 
     var eliminado = deleteSheetRowById(APP_CONFIG.SHEETS.PRESUPUESTOS, 'ID', id);
@@ -204,7 +224,10 @@ function eliminarPresupuesto(token, presupuestoId) {
       return buildResponse(false, APP_CONFIG.RESPONSE_CODES.NOT_FOUND, 'Presupuesto no encontrado.', null);
     }
 
-    registrarAuditoria('DELETE', 'Presupuesto', id, auth.usuario, eliminado);
+    registrarAuditoria('DELETE', 'Presupuesto', id, auth.usuario, {
+      presupuesto: eliminado,
+      partidasEliminadas: partidasEliminadas
+    });
     return buildResponse(true, APP_CONFIG.RESPONSE_CODES.OK, 'Presupuesto eliminado.', eliminado);
   });
 }

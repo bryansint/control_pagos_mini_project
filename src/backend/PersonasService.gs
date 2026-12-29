@@ -277,7 +277,7 @@ function listarPersonasResumen(token) {
       Faltante: faltante,
       Excedente: excedente,
       Porcentaje: porcentaje,
-      FechaAlta: String(p.FechaAlta || ''),
+      FechaAlta: serializeSheetDate(p.FechaAlta, 'yyyy-MM-dd HH:mm:ss'),
       Notas: String(p.Notas || ''),
       DesgloseSubtipologias: desgloseSubtipologias
     };

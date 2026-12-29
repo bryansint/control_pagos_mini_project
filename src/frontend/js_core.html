@@ -123,6 +123,39 @@
     }, 3500);
   }
 
+  var processingCount = 0;
+
+  function showProcessingModal(mensaje) {
+    processingCount++;
+    var modal = document.getElementById('processing-modal');
+    var msgEl = document.getElementById('processing-modal-message');
+    if (msgEl) {
+      msgEl.textContent = mensaje || 'Procesando gestión en el Excel, espera un momento...';
+    }
+    if (modal) {
+      modal.classList.remove('hidden');
+    }
+  }
+
+  function hideProcessingModal() {
+    processingCount = Math.max(0, processingCount - 1);
+    if (processingCount === 0) {
+      var modal = document.getElementById('processing-modal');
+      if (modal) {
+        modal.classList.add('hidden');
+      }
+    }
+  }
+
+  function runWithProcessing(mensaje, promiseFn) {
+    showProcessingModal(mensaje);
+    return Promise.resolve()
+      .then(promiseFn)
+      .finally(function () {
+        hideProcessingModal();
+      });
+  }
+
   function confirmAction(titulo, mensaje) {
     return new Promise(function (resolve) {
       var modal = document.getElementById('confirm-modal');

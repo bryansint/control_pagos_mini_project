@@ -89,16 +89,18 @@
       if (!ok) {
         return;
       }
-      callServer('eliminarMovimientoPago', AppState.token, movimientoId).then(function (res) {
-        if (!res || !res.ok) {
-          showToast('error', (res && res.message) || 'No se pudo eliminar.');
-          return;
-        }
-        showToast('success', 'Movimiento eliminado y auditado.');
-        AppState.resumenCache = null;
-        cargarHistorialPagos();
-      }).catch(function (err) {
-        showToast('error', err.message || 'Error al eliminar movimiento.');
+      runWithProcessing('Eliminando movimiento del Excel, espera un momento...', function () {
+        return callServer('eliminarMovimientoPago', AppState.token, movimientoId).then(function (res) {
+          if (!res || !res.ok) {
+            showToast('error', (res && res.message) || 'No se pudo eliminar.');
+            return;
+          }
+          showToast('success', 'Movimiento eliminado y auditado.');
+          AppState.resumenCache = null;
+          return cargarHistorialPagos();
+        }).catch(function (err) {
+          showToast('error', err.message || 'Error al eliminar movimiento.');
+        });
       });
     });
   }
@@ -282,15 +284,34 @@
       if (!ok) {
         return;
       }
-      callServer('eliminarPresupuesto', AppState.token, id).then(function (res) {
-        if (!res || !res.ok) {
-          showToast('error', (res && res.message) || 'No se pudo eliminar el presupuesto.');
-          return;
-        }
-        showToast('success', 'Presupuesto eliminado.');
-        cargarVistaConfig();
-      }).catch(function (err) {
-        showToast('error', err.message || 'Error al eliminar presupuesto.');
+      runWithProcessing('Eliminando presupuesto del Excel, espera un momento...', function () {
+        return callServer('eliminarPresupuesto', AppState.token, id, false).then(function (res) {
+          if (res && !res.ok && res.data && res.data.requiereConfirmacionPartidas) {
+            return confirmAction('Presupuesto con partidas', res.message).then(function (okPartidas) {
+              if (!okPartidas) {
+                return;
+              }
+              return callServer('eliminarPresupuesto', AppState.token, id, true).then(function (res2) {
+                if (!res2 || !res2.ok) {
+                  showToast('error', (res2 && res2.message) || 'No se pudo eliminar el presupuesto.');
+                  return;
+                }
+                showToast('success', 'Presupuesto y partidas eliminados.');
+                AppState.resumenCache = null;
+                return cargarVistaConfig();
+              });
+            });
+          }
+          if (!res || !res.ok) {
+            showToast('error', (res && res.message) || 'No se pudo eliminar el presupuesto.');
+            return;
+          }
+          showToast('success', 'Presupuesto eliminado.');
+          AppState.resumenCache = null;
+          return cargarVistaConfig();
+        }).catch(function (err) {
+          showToast('error', err.message || 'Error al eliminar presupuesto.');
+        });
       });
     });
   }
@@ -308,15 +329,17 @@
     ids[idx] = ids[target];
     ids[target] = tmp;
 
-    callServer('reordenarPrioridades', AppState.token, presupuestoId, ids).then(function (res) {
-      if (!res || !res.ok) {
-        showToast('error', (res && res.message) || 'No se pudo reordenar.');
-        return;
-      }
-      showToast('success', 'Prioridades actualizadas.');
-      cargarVistaConfig();
-    }).catch(function (err) {
-      showToast('error', err.message || 'Error al reordenar prioridades.');
+    runWithProcessing('Actualizando prioridades en el Excel...', function () {
+      return callServer('reordenarPrioridades', AppState.token, presupuestoId, ids).then(function (res) {
+        if (!res || !res.ok) {
+          showToast('error', (res && res.message) || 'No se pudo reordenar.');
+          return;
+        }
+        showToast('success', 'Prioridades actualizadas.');
+        return cargarVistaConfig();
+      }).catch(function (err) {
+        showToast('error', err.message || 'Error al reordenar prioridades.');
+      });
     });
   }
 
@@ -337,15 +360,17 @@
       if (!ok) {
         return;
       }
-      callServer('eliminarSubtipologia', AppState.token, id).then(function (res) {
-        if (!res || !res.ok) {
-          showToast('error', (res && res.message) || 'No se pudo eliminar.');
-          return;
-        }
-        showToast('success', 'Partida eliminada.');
-        cargarVistaConfig();
-      }).catch(function (err) {
-        showToast('error', err.message || 'Error al eliminar partida.');
+      runWithProcessing('Eliminando partida del Excel, espera un momento...', function () {
+        return callServer('eliminarSubtipologia', AppState.token, id).then(function (res) {
+          if (!res || !res.ok) {
+            showToast('error', (res && res.message) || 'No se pudo eliminar.');
+            return;
+          }
+          showToast('success', 'Partida eliminada.');
+          return cargarVistaConfig();
+        }).catch(function (err) {
+          showToast('error', err.message || 'Error al eliminar partida.');
+        });
       });
     });
   }
@@ -408,35 +433,34 @@
       if (!ok) {
         return;
       }
-      callServer('eliminarPersona', AppState.token, id, false).then(function (res) {
-        if (res && !res.ok && res.data && res.data.requiereConfirmacionCascada) {
-          confirmAction('Participante con pagos', res.message).then(function (okCascada) {
-            if (!okCascada) {
-              return;
-            }
-            callServer('eliminarPersona', AppState.token, id, true).then(function (res2) {
-              if (!res2 || !res2.ok) {
-                showToast('error', (res2 && res2.message) || 'No se pudo eliminar.');
+      runWithProcessing('Eliminando participante del Excel, espera un momento...', function () {
+        return callServer('eliminarPersona', AppState.token, id, false).then(function (res) {
+          if (res && !res.ok && res.data && res.data.requiereConfirmacionCascada) {
+            return confirmAction('Participante con pagos', res.message).then(function (okCascada) {
+              if (!okCascada) {
                 return;
               }
-              showToast('success', 'Participante y pagos eliminados.');
-              AppState.resumenCache = null;
-              cargarVistaConfig();
-            }).catch(function (err) {
-              showToast('error', err.message || 'Error al eliminar participante.');
+              return callServer('eliminarPersona', AppState.token, id, true).then(function (res2) {
+                if (!res2 || !res2.ok) {
+                  showToast('error', (res2 && res2.message) || 'No se pudo eliminar.');
+                  return;
+                }
+                showToast('success', 'Participante y pagos eliminados.');
+                AppState.resumenCache = null;
+                return cargarVistaConfig();
+              });
             });
-          });
-          return;
-        }
-        if (!res || !res.ok) {
-          showToast('error', (res && res.message) || 'No se pudo eliminar.');
-          return;
-        }
-        showToast('success', 'Participante eliminado.');
-        AppState.resumenCache = null;
-        cargarVistaConfig();
-      }).catch(function (err) {
-        showToast('error', err.message || 'Error al eliminar participante.');
+          }
+          if (!res || !res.ok) {
+            showToast('error', (res && res.message) || 'No se pudo eliminar.');
+            return;
+          }
+          showToast('success', 'Participante eliminado.');
+          AppState.resumenCache = null;
+          return cargarVistaConfig();
+        }).catch(function (err) {
+          showToast('error', err.message || 'Error al eliminar participante.');
+        });
       });
     });
   }
@@ -506,27 +530,29 @@
         var btn = document.getElementById('pre-submit');
         btn.disabled = true;
         btn.textContent = 'Guardando...';
-        callServer('guardarPresupuesto', AppState.token, {
-          ID: document.getElementById('pre-id').value.trim(),
-          Nombre: document.getElementById('pre-nombre').value.trim(),
-          TopeTotal: Number(document.getElementById('pre-tope').value),
-          Moneda: document.getElementById('pre-moneda').value.trim(),
-          Descripcion: document.getElementById('pre-descripcion').value.trim(),
-          Activo: true
-        }).then(function (res) {
-          if (!res || !res.ok) {
-            showToast('error', (res && res.message) || 'Error al guardar presupuesto.');
-            return;
-          }
-          showToast('success', 'Presupuesto guardado.');
-          preForm.reset();
-          document.getElementById('pre-id').value = '';
-          document.getElementById('pre-moneda').value = 'EUR';
-          document.getElementById('pre-cancel-edit').classList.add('hidden');
-          AppState.resumenCache = null;
-          cargarVistaConfig();
-        }).catch(function (err) {
-          showToast('error', err.message || 'Error al guardar presupuesto.');
+        runWithProcessing('Guardando presupuesto en el Excel, espera un momento...', function () {
+          return callServer('guardarPresupuesto', AppState.token, {
+            ID: document.getElementById('pre-id').value.trim(),
+            Nombre: document.getElementById('pre-nombre').value.trim(),
+            TopeTotal: Number(document.getElementById('pre-tope').value),
+            Moneda: document.getElementById('pre-moneda').value.trim(),
+            Descripcion: document.getElementById('pre-descripcion').value.trim(),
+            Activo: true
+          }).then(function (res) {
+            if (!res || !res.ok) {
+              showToast('error', (res && res.message) || 'Error al guardar presupuesto.');
+              return;
+            }
+            showToast('success', 'Presupuesto guardado.');
+            preForm.reset();
+            document.getElementById('pre-id').value = '';
+            document.getElementById('pre-moneda').value = 'EUR';
+            document.getElementById('pre-cancel-edit').classList.add('hidden');
+            AppState.resumenCache = null;
+            return cargarVistaConfig();
+          }).catch(function (err) {
+            showToast('error', err.message || 'Error al guardar presupuesto.');
+          });
         }).finally(function () {
           btn.disabled = false;
           btn.textContent = 'Guardar';
@@ -556,25 +582,27 @@
         var btn = document.getElementById('sub-submit');
         btn.disabled = true;
         btn.textContent = 'Guardando...';
-        callServer('guardarSubtipologia', AppState.token, {
-          ID: document.getElementById('sub-id').value.trim(),
-          ID_Presupuesto: document.getElementById('sub-presupuesto-select').value,
-          Nombre: document.getElementById('sub-nombre').value.trim(),
-          TopePorPersona: Number(document.getElementById('sub-tope').value),
-          Activa: true
-        }).then(function (res) {
-          if (!res || !res.ok) {
-            showToast('error', (res && res.message) || 'Error al guardar partida.');
-            return;
-          }
-          showToast('success', 'Partida guardada.');
-          subForm.reset();
-          document.getElementById('sub-id').value = '';
-          document.getElementById('sub-cancel-edit').classList.add('hidden');
-          AppState.resumenCache = null;
-          cargarVistaConfig();
-        }).catch(function (err) {
-          showToast('error', err.message || 'Error al guardar partida.');
+        runWithProcessing('Guardando partida en el Excel, espera un momento...', function () {
+          return callServer('guardarSubtipologia', AppState.token, {
+            ID: document.getElementById('sub-id').value.trim(),
+            ID_Presupuesto: document.getElementById('sub-presupuesto-select').value,
+            Nombre: document.getElementById('sub-nombre').value.trim(),
+            TopePorPersona: Number(document.getElementById('sub-tope').value),
+            Activa: true
+          }).then(function (res) {
+            if (!res || !res.ok) {
+              showToast('error', (res && res.message) || 'Error al guardar partida.');
+              return;
+            }
+            showToast('success', 'Partida guardada.');
+            subForm.reset();
+            document.getElementById('sub-id').value = '';
+            document.getElementById('sub-cancel-edit').classList.add('hidden');
+            AppState.resumenCache = null;
+            return cargarVistaConfig();
+          }).catch(function (err) {
+            showToast('error', err.message || 'Error al guardar partida.');
+          });
         }).finally(function () {
           btn.disabled = false;
           btn.textContent = 'Guardar';
@@ -610,28 +638,30 @@
         var btn = document.getElementById('per-submit');
         btn.disabled = true;
         btn.textContent = 'Guardando...';
-        callServer('guardarPersona', AppState.token, {
-          ID: document.getElementById('per-id').value.trim(),
-          ID_Presupuesto: document.getElementById('per-presupuesto').value,
-          Nombre: document.getElementById('per-nombre').value.trim(),
-          Contacto: document.getElementById('per-contacto').value.trim(),
-          TipoTope: document.getElementById('per-tipo-tope').value,
-          ObjetivoManual: Number(document.getElementById('per-objetivo-manual').value || 0),
-          Notas: document.getElementById('per-notas').value.trim()
-        }).then(function (res) {
-          if (!res || !res.ok) {
-            showToast('error', (res && res.message) || 'Error al guardar persona.');
-            return;
-          }
-          showToast('success', 'Participante guardado.');
-          perForm.reset();
-          document.getElementById('per-id').value = '';
-          document.getElementById('per-cancel-edit').classList.add('hidden');
-          setModoTopePersona('GENERAL');
-          AppState.resumenCache = null;
-          cargarVistaConfig();
-        }).catch(function (err) {
-          showToast('error', err.message || 'Error al guardar persona.');
+        runWithProcessing('Guardando participante en el Excel, espera un momento...', function () {
+          return callServer('guardarPersona', AppState.token, {
+            ID: document.getElementById('per-id').value.trim(),
+            ID_Presupuesto: document.getElementById('per-presupuesto').value,
+            Nombre: document.getElementById('per-nombre').value.trim(),
+            Contacto: document.getElementById('per-contacto').value.trim(),
+            TipoTope: document.getElementById('per-tipo-tope').value,
+            ObjetivoManual: Number(document.getElementById('per-objetivo-manual').value || 0),
+            Notas: document.getElementById('per-notas').value.trim()
+          }).then(function (res) {
+            if (!res || !res.ok) {
+              showToast('error', (res && res.message) || 'Error al guardar persona.');
+              return;
+            }
+            showToast('success', 'Participante guardado.');
+            perForm.reset();
+            document.getElementById('per-id').value = '';
+            document.getElementById('per-cancel-edit').classList.add('hidden');
+            setModoTopePersona('GENERAL');
+            AppState.resumenCache = null;
+            return cargarVistaConfig();
+          }).catch(function (err) {
+            showToast('error', err.message || 'Error al guardar persona.');
+          });
         }).finally(function () {
           btn.disabled = false;
           btn.textContent = 'Guardar persona';
@@ -662,20 +692,22 @@
         var btn = document.getElementById('pwd-submit');
         btn.disabled = true;
         btn.textContent = 'Actualizando...';
-        callServer('cambiarPassword', AppState.token, document.getElementById('pwd-actual').value, nueva)
-          .then(function (res) {
-            if (!res || !res.ok) {
-              showToast('error', (res && res.message) || 'No se pudo actualizar la contraseña.');
-              return;
-            }
-            showToast('success', 'Contraseña actualizada.');
-            pwdForm.reset();
-          }).catch(function (err) {
-            showToast('error', err.message || 'Error al actualizar la contraseña.');
-          }).finally(function () {
-            btn.disabled = false;
-            btn.textContent = 'Actualizar contraseña';
-          });
+        runWithProcessing('Actualizando contraseña...', function () {
+          return callServer('cambiarPassword', AppState.token, document.getElementById('pwd-actual').value, nueva)
+            .then(function (res) {
+              if (!res || !res.ok) {
+                showToast('error', (res && res.message) || 'No se pudo actualizar la contraseña.');
+                return;
+              }
+              showToast('success', 'Contraseña actualizada.');
+              pwdForm.reset();
+            }).catch(function (err) {
+              showToast('error', err.message || 'Error al actualizar la contraseña.');
+            });
+        }).finally(function () {
+          btn.disabled = false;
+          btn.textContent = 'Actualizar contraseña';
+        });
       });
     }
   });

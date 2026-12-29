@@ -46,6 +46,19 @@ function formatDateMadrid(date, pattern) {
 }
 
 /**
+ * Serializa un valor de fecha/hora leído de Sheets a string seguro para google.script.run.
+ * @param {*} value
+ * @param {string} pattern
+ * @returns {string}
+ */
+function serializeSheetDate(value, pattern) {
+  if (value instanceof Date) {
+    return formatDateMadrid(value, pattern);
+  }
+  return String(value || '').trim();
+}
+
+/**
  * Construye una respuesta estándar para el frontend.
  * @param {boolean} ok
  * @param {string} code
@@ -192,7 +205,7 @@ function deleteSheetRowById(sheetName, idColName, idValue) {
   var sheet = getRequiredSheet_(sheetName);
   var rows = readSheetObjects(sheetName);
   for (var i = 0; i < rows.length; i++) {
-    if (String(rows[i][idColName]) === String(idValue)) {
+    if (String(rows[i][idColName] || '').trim() === String(idValue).trim()) {
       var deletedSnapshot = rows[i];
       sheet.deleteRow(deletedSnapshot._rowNumber);
       return deletedSnapshot;

@@ -427,8 +427,8 @@ function listarHistorialPagos(token, filtros) {
     return {
       idPago: String(p.ID_Pago || ''),
       idMovimiento: String(p.ID_Movimiento || ''),
-      fechaHoraRegistro: String(p.FechaHoraRegistro || ''),
-      fechaPago: String(p.FechaPago || ''),
+      fechaHoraRegistro: serializeSheetDate(p.FechaHoraRegistro, 'yyyy-MM-dd HH:mm:ss'),
+      fechaPago: serializeSheetDate(p.FechaPago, 'yyyy-MM-dd'),
       idPersona: String(p.ID_Persona || ''),
       personaNombre: personasMap[String(p.ID_Persona)] || '(Persona eliminada)',
       idPresupuesto: preId,

@@ -87,6 +87,14 @@
       </div>
     </div>
 
+    <!-- Modal Bloqueante de Procesamiento -->
+    <div id="processing-modal" class="hidden fixed inset-0 z-[60] bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4">
+      <div class="bg-white rounded-2xl shadow-xl max-w-xs w-full p-5 flex flex-col items-center text-center gap-3">
+        <span class="spinner text-teal-600 w-7 h-7 border-[3px]"></span>
+        <p id="processing-modal-message" class="text-sm font-semibold text-slate-800">Procesando gestión en el Excel, espera un momento...</p>
+      </div>
+    </div>
+
     <?!= include('frontend/js_core'); ?>
     <?!= include('frontend/js_resumen_pagos'); ?>
     <?!= include('frontend/js_historial_config'); ?>

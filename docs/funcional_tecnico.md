@@ -53,9 +53,9 @@
 - Igualmente quedan auditados todos los `INSERT`, `UPDATE`, cambios en `CONFIG` y `LOGIN`.
 
 ### 3.4. Historial y Consultas
-- **Resumen:** KPIs globales del viaje, barra de progreso por cada subtipología y listado responsivo de personas con: *Tope aplicado (General/Manual)*, *Total ingresado*, *Faltante*, *% progreso* y desglose por subtipología.
-- **Historial:** Tabla/tarjetas filtrables por **una persona concreta** o **todas las personas**, por subtipología y rango de fechas, con totales dinámicos y acción de editar/eliminar.
-- **Auditoría:** Sub-vista de solo lectura para consultar los eventos registrados en la hoja `Auditoria` con fecha y hora exacta.
+- **Resumen:** KPIs globales del viaje y listado responsivo de todas las personas con: *Presupuesto*, *Tope aplicado (General/Manual)*, *Total ingresado*, *Faltante*, *% progreso* y desglose individual de cómo se ha dividido su presupuesto por partidas/subtipologías (sin progreso grupal de subtipologías).
+- **Historial:** Tabla/tarjetas filtrables por **una persona concreta** o **todas las personas**, por subtipología y rango de fechas, con totales dinámicos y acción de eliminar.
+- **Auditoría:** Sub-vista de solo lectura para consultar los eventos registrados en la hoja `Auditoria` con fecha y hora exacta (serializados como `string` desde backend para compatibilidad con `google.script.run`).
 
 ---
 

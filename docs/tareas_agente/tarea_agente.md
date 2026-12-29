@@ -1,147 +1,119 @@
-# Plan Detallado por Fases — Rediseño UX (`Presupuestos`, `Personas`, `Mi Perfil`), Corrección de Guardado y Auto-Sincronización
+# Plan de Correcciones Críticas y Mejoras UX — Auditoría, Eliminación, Resumen y Modal de Carga
 
-> **Contexto para el agente ejecutor:** Usa la skill `ejecutor-codigo`, lee `contexto.md`, `.agent/rules.md`, `docs/arquitectura.md` y `docs/funcional_tecnico.md` antes de editar. Ejecuta este plan **fase por fase** manteniendo Clean Code, Vanilla JS modular + Tailwind CDN (**sin React/JSX**) y validación con Node (`vm.Script`). **Prohibido ejecutar `clasp` o `scripts/deploy_completo.ps1`.**
-
----
-
-## Diagnóstico Previo que Resuelve este Plan
-1. **Pantalla sobrecargada y confusa (`Ajustes Admin`):** Mezcla parámetros del viaje, subtipologías, participantes y cambio de contraseña en un solo scroll largo, sin dejar clara la relación **Presupuesto -> Partidas/Subtipologías -> Personas -> Pagos**.
-2. **Cambio de contraseña mal ubicado:** Debe salir de Configuración y vivir dentro de un botón **`Mi Perfil`** en la cabecera (junto a `Salir`), donde Carolina vea sus datos básicos y cambie su clave.
-3. **Errores silenciosos y revisión de guardado en Excel:**
-   - Varias llamadas `callServer(...)` en `js_historial_config.html` carecen de `.catch(...)` y de bloqueo de botón mientras guardan.
-   - `registrarPago` en `PagosService.gs` llama a `calcularDistribucionAutomatica` sin `try/catch`, y `SheetsRepo.gs` no ejecuta `SpreadsheetApp.flush()` al finalizar escrituras dentro de `withScriptLock`.
-   - `previsualizarDistribucion` / `registrarPago` necesitan mensajes guiados si faltan presupuestos, subtipologías o personas.
-4. **Auto-sincronización al hacer `push`:** Actualmente hay que pulsar un botón en el menú del Sheets para crear/actualizar hojas; debe hacerse automáticamente al subir cambios y abrir la URL o el Sheets (`ensureSchemaReady()`).
+> **Contexto para el agente ejecutor:** Usa la skill `ejecutor-codigo`, lee `contexto.md`, `.agent/rules.md`, `docs/arquitectura.md` y `docs/funcional_tecnico.md` antes de editar. Mantén Clean Code, Vanilla JS modular + Tailwind CDN (**sin React/JSX**) y valida sintaxis local con Node (`vm.Script`). **Prohibido ejecutar `clasp` o `scripts/deploy_completo.ps1`.**
 
 ---
 
-## FASE 1 — Auto-sincronización del Excel, Blindaje de Escritura y Modelo `Presupuestos` (Backend Base)
+## Diagnóstico de los Fallos Reportados
+
+1. **`"Persona no encontrada."` al eliminar + retraso en UI:**
+   - Al confirmar una eliminación (o guardar/editar), el frontend **no bloquea la pantalla** mientras Apps Script escribe en Sheets (`~1–2 s`). Un segundo clic o acción concurrente lanza una segunda petición cuando la primera ya borró el registro, provocando `"Persona no encontrada."` mientras la primera termina de refrescar la tabla.
+   - Además, `eliminarPresupuesto()` obliga a borrar manualmente todas las partidas/subtipologías del presupuesto una a una aunque ya no tenga personas ni pagos.
+2. **`"No se pudo cargar la auditoría."` en `Historial > Auditoría`:**
+   - Google Sheets convierte automáticamente `Fecha` y `Hora` de la hoja `Auditoria` en objetos `Date` al leer con `getValues()`.
+   - `listarAuditoria()` en `src/backend/AuditService.gs` devuelve esas filas sin convertir los `Date` a `string`. **`google.script.run` no serializa objetos `Date`** y entrega `null` al frontend, disparando el toast de error.
+3. **`Resumen del Viaje`:**
+   - Actualmente muestra una tarjeta grupal *"Progreso por Subtipología"* que no aporta valor; el desglose de subtipologías debe ser **individual por cada persona** para ver cómo se ha dividido su presupuesto según lo que ha ido pagando.
+4. **Falta de indicador bloqueante durante escrituras al Excel:**
+   - Se necesita un modal bloqueante mientras se guarda, edita o elimina para impedir acciones simultáneas o dobles clics hasta finalizar la operación en Google Sheets.
+
+---
+
+## Fase 1 — Backend: Serialización de Fechas (Fix Auditoría) y Mejora de Eliminación
 
 ### Archivos a leer/modificar
-- Leer/Editar: `src/backend/Config.gs`, `src/backend/SheetsRepo.gs`, `src/backend/Main.gs`, `src/backend/AuthService.gs`
+- `src/backend/SheetsRepo.gs`
+- `src/backend/AuditService.gs`
+- `src/backend/PersonasService.gs`
+- `src/backend/PagosService.gs`
+- `src/backend/ConfigService.gs`
 
 ### Tareas
-1. **Ampliar esquema en `src/backend/Config.gs`:**
-   - Añadir `PRESUPUESTOS: 'Presupuestos'` en `APP_CONFIG.SHEETS`.
-   - Añadir cabeceras de `Presupuestos`: `['ID', 'Nombre', 'Descripcion', 'TopeTotal', 'Moneda', 'Activo', 'CreadoEn']`.
-   - Añadir la columna `'ID_Presupuesto'` en `APP_CONFIG.SHEET_HEADERS` para:
-     - `Subtipologias`: `['ID', 'ID_Presupuesto', 'Nombre', 'TopePorPersona', 'Prioridad', 'Activa']`
-     - `Personas`: `['ID', 'ID_Presupuesto', 'Nombre', 'Contacto', 'TipoTope', 'ObjetivoManual', 'FechaAlta', 'Notas']`
-     - `Pagos`: añadir `'ID_Presupuesto'` después de `'ID_Persona'`.
-2. **Blindar `src/backend/SheetsRepo.gs`:**
-   - Al terminar `withScriptLock(fn)`, ejecutar `SpreadsheetApp.flush()` antes de liberar el lock para garantizar que toda escritura (`appendRow`, `setValue`, `deleteRow`) se refleje inmediatamente en el Google Sheets.
-   - Añadir helper `isTruthyFlag(val)` (`val === true || String(val).toUpperCase() === 'TRUE' || String(val).toUpperCase() === 'VERDADERO'`) para evitar fallos con booleanos en Google Sheets en español.
-   - Hacer más tolerante `AuthService.gs` usando `isTruthyFlag(encontrado.Activo)`.
-3. **Auto-sincronización automática sin botón manual (`src/backend/Main.gs`):**
-   - Implementar `getExpectedSchemaSignature()` usando un digest corto de `APP_CONFIG.SHEETS` + `APP_CONFIG.SHEET_HEADERS` + claves por defecto.
-   - Implementar `ensureSchemaReady()` usando `PropertiesService.getScriptProperties()` (`SCHEMA_SIGNATURE`) + caché rápida en `CacheService`: si cambia la firma tras un `clasp push`, llama automáticamente a `sincronizarEstructuraSheets()`.
-   - Mejorar `sincronizarEstructuraSheets()` (manteniendo alias `inicializarEstructuraSheets()`):
-     - Crea hojas faltantes y cabeceras en negrita con fila 1 congelada.
-     - **Migración incremental de columnas:** si una hoja ya tiene datos pero faltan columnas nuevas de `SHEET_HEADERS` (como `ID_Presupuesto`), añade las columnas faltantes al final de la fila 1 sin tocar datos existentes.
-     - Crea las claves faltantes en `Configuracion`, el usuario inicial `Carolina`/`1234`, y **si no existe ningún presupuesto en `Presupuestos`**, crea automáticamente un presupuesto base (ej. `PRE_DEFAULT`, `'Viaje a Turquía'`, `TopeTotal: 500`, `Moneda: 'EUR'`, `Activo: true`) y vincula a ese `ID_Presupuesto` cualquier subtipología/persona/pago huérfano previo que no tenga `ID_Presupuesto`.
-     - Registra evento en `Auditoria` (`CONFIG` / `AUTO_SYNC`) **solo si hubo cambios reales**.
-   - Llamar `ensureSchemaReady()` al inicio de `doGet()`, `onOpen()` (con `try/catch`) y `loginUsuario()`.
-   - Quitar `abrirSidebar()` del menú de `onOpen()` si ya no se utiliza Sidebar (dejar solo un menú limpio de utilidad/enlace si aplica, sin obligar a pulsar ningún botón para inicializar).
-
-### Criterios de Aceptación Fase 1
-- [ ] Al subir con `clasp push` y abrir la URL `/dev` o el Sheets, se crea `Presupuestos` y la columna `ID_Presupuesto` en `Subtipologias`, `Personas` y `Pagos` automáticamente sin pulsar botones.
-- [ ] Todas las escrituras hacen `SpreadsheetApp.flush()` bajo `LockService`.
+1. **Helper de serialización segura de fechas en `src/backend/SheetsRepo.gs`:**
+   - Añadir `serializeSheetDate(value, pattern)`:
+     - Si `value instanceof Date`, devolver `formatDateMadrid(value, pattern)`.
+     - En caso contrario, devolver `String(value || '').trim()`.
+   - Asegurar en `deleteSheetRowById` comparación limpia `String(rows[i][idColName] || '').trim() === String(idValue).trim()`.
+2. **Corregir `listarAuditoria` en `src/backend/AuditService.gs`:**
+   - Mapear cada evento antes de ordenar y devolver, convirtiendo todos los campos a tipos primitivos serializables:
+     - `ID_Evento: String(ev.ID_Evento || '')`
+     - `Fecha: serializeSheetDate(ev.Fecha, 'yyyy-MM-dd')`
+     - `Hora: serializeSheetDate(ev.Hora, 'HH:mm:ss')`
+     - `Actor: String(ev.Actor || '')`
+     - `Accion: String(ev.Accion || '')`
+     - `Entidad: String(ev.Entidad || '')`
+     - `ID_Entidad: String(ev.ID_Entidad || '')`
+     - `Detalle: String(ev.Detalle || '')`
+   - Ordenar por `tsB.localeCompare(tsA)` usando `Fecha + ' ' + Hora` ya convertidos a string.
+   - Asegurar que ningún objeto `Date` crudo ni `_rowNumber` innecesario viaje por `google.script.run`.
+3. **Blindar también fechas en `PersonasService.gs` y `PagosService.gs`:**
+   - En `PersonasService.gs` (`listarPersonasResumen`): formatear `FechaAlta` con `serializeSheetDate(p.FechaAlta, 'yyyy-MM-dd HH:mm:ss')`.
+   - En `PagosService.gs` (`listarHistorialPagos`): formatear `fechaHoraRegistro` con `serializeSheetDate(p.FechaHoraRegistro, 'yyyy-MM-dd HH:mm:ss')` y `fechaPago` con `serializeSheetDate(p.FechaPago, 'yyyy-MM-dd')`.
+4. **Simplificar eliminación de presupuestos sin personas ni pagos (`src/backend/ConfigService.gs`):**
+   - Actualizar `eliminarPresupuesto(token, presupuestoId, forzarPartidas)`:
+     - Sigue bloqueando si existen **personas** o **pagos** vinculados a `presupuestoId`.
+     - Si **no** hay personas ni pagos pero sí hay partidas/subtipologías asociadas:
+       - Si `!forzarPartidas`, devolver `requiereConfirmacionPartidas: true` indicando cuántas partidas se eliminarán junto al presupuesto.
+       - Si `forzarPartidas === true`, eliminar en cascada esas partidas (de abajo hacia arriba) y el presupuesto bajo `withScriptLock`, registrando el snapshot completo en `Auditoria`.
 
 ---
 
-## FASE 2 — Lógica Backend: `Presupuestos` ↔ `Subtipologias` ↔ `Personas` ↔ `Pagos`
+## Fase 2 — Frontend: Modal Bloqueante de Procesamiento y Control de Concurrencia
 
 ### Archivos a leer/modificar
-- Leer/Editar: `src/backend/ConfigService.gs`, `src/backend/PersonasService.gs`, `src/backend/PagosService.gs`
+- `src/frontend/index.html`
+- `src/frontend/js_core.html`
+- `src/frontend/js_historial_config.html`
+- `src/frontend/js_resumen_pagos.html`
 
 ### Tareas
-1. **Gestión de Presupuestos y sus Subtipologías (`src/backend/ConfigService.gs`):**
-   - `listarPresupuestos(token)` / `obtenerConfiguracion(token)`: devuelve la lista de presupuestos con sus subtipologías agrupadas y ordenadas por `Prioridad` ascendente, más la suma de subtipologías activas de cada presupuesto.
-   - `guardarPresupuesto(token, presupuestoData)`: crea o actualiza un presupuesto (`ID`, `Nombre`, `Descripcion`, `TopeTotal`, `Moneda`, `Activo`) bajo `withScriptLock` + `registrarAuditoria`.
-   - `eliminarPresupuesto(token, presupuestoId)`: protege integridad referencial (si tiene personas o pagos vinculados, exige desvincular/eliminar antes o desactivar).
-   - Actualizar `guardarSubtipologia(token, subData)` para exigir `ID_Presupuesto` válido, calcular `Prioridad` dentro de ese presupuesto y validar duplicados por nombre dentro del mismo presupuesto.
-   - Actualizar `reordenarPrioridades(token, presupuestoId, idsOrdenados)` para reordenar prioridades dentro del presupuesto indicado.
-2. **Personas vinculadas a un Presupuesto (`src/backend/PersonasService.gs`):**
-   - En `guardarPersona(token, personaData)`: exigir `ID_Presupuesto` válido (que exista en `Presupuestos`). Mantener `TipoTope` (`'GENERAL'` = usa `TopeTotal` del presupuesto asignado; `'MANUAL'` = usa `ObjetivoManual` propio).
-   - En `listarPersonasResumen(token)`:
-     - Resolver para cada persona su presupuesto (`PresupuestoNombre`, `PresupuestoTope`, `Moneda`), las subtipologías activas **de su presupuesto**, su `ObjetivoAplicado`, `TotalPagado`, `Faltante` y `DesgloseSubtipologias`.
-     - Devolver también totales globales y progreso por presupuesto/subtipología.
-3. **Pagos y Validación Robusta (`src/backend/PagosService.gs`):**
-   - En `calcularDistribucionAutomatica(personaId, importe)`:
-     - Buscar primero la persona y obtener su `ID_Presupuesto`.
-     - Filtrar `Subtipologias` activas cuyo `ID_Presupuesto` coincida con el de la persona.
-     - Si ese presupuesto no tiene subtipologías activas, devolver error descriptivo claro (`"El presupuesto '<nombre>' no tiene partidas/subtipologías activas configuradas."`).
-   - En `registrarPago(token, pagoPayload)`:
-     - Envolver todo el bloque en `try/catch` devolviendo siempre `buildResponse(false, ...)` si falla alguna validación (nunca excepciones mudas).
-     - Guardar `ID_Presupuesto` en cada fila de `Pagos` junto con `ID_Persona` e `ID_Subtipologia`.
-     - Verificar que el total guardado en `Pagos` > 0 y quede auditado en `Auditoria`.
-   - En `listarHistorialPagos(token, filtros)`: incluir `presupuestoNombre` y permitir filtrar también opcionalmente por `presupuestoId`.
-
-### Criterios de Aceptación Fase 2
-- [ ] Cada persona queda ligada obligatoriamente a un `ID_Presupuesto`.
-- [ ] El reparto automático usa exclusivamente las partidas/subtipologías del presupuesto de esa persona según su orden de prioridad.
-- [ ] `registrarPago` escribe inmediatamente en la hoja `Pagos` (verificable en el Excel real al instante) y registra en `Auditoria`.
+1. **Crear modal bloqueante `#processing-modal` en `src/frontend/index.html`:**
+   - Overlay de pantalla completa (`z-[60]`, fondo `bg-slate-900/50 backdrop-blur-xs`, `hidden` por defecto) que intercepta todos los clics para evitar cualquier edición o doble clic mientras Apps Script opera sobre el Excel.
+   - Contenido centrado con spinner animado y texto dinámico `#processing-modal-message` (por defecto: `"Procesando gestión en el Excel, espera un momento..."`).
+2. **Helpers globales en `src/frontend/js_core.html`:**
+   - `showProcessingModal(mensaje)` y `hideProcessingModal()` con contador de operaciones activas (para que no se cierre prematuramente si encadena guardado + recarga de vista).
+   - Opcionalmente soportar `callServerWithLock(mensajeCarga, methodName, ...args)` (o `runWithProcessing(mensaje, promiseFn)`) para envolver limpiamente toda operación de escritura/borrado/reordenamiento sin duplicar código `try/finally`.
+3. **Aplicar bloqueo visual en TODAS las gestiones contra el Excel:**
+   - En `js_historial_config.html`:
+     - Guardar / editar / eliminar **Presupuesto** (incluyendo el nuevo flujo de confirmación en cascada si tiene partidas sin pagos).
+     - Guardar / editar / eliminar / reordenar prioridad de **Partida/Subtipología**.
+     - Guardar / editar / eliminar **Persona**.
+     - Cambiar contraseña en **Mi Perfil**.
+   - En `js_resumen_pagos.html`:
+     - Registrar **Pago** (`"Registrando pago en el Excel, espera un momento..."`).
+   - En `js_historial_config.html` (Historial):
+     - Eliminar movimiento de pago (`"Eliminando movimiento del Excel, espera un momento..."`).
+   - Garantizar que `hideProcessingModal()` se ejecute siempre en `.finally(...)` tras terminar también la recarga de datos (`cargarVistaConfig()`, `cargarVistaResumen()`, `cargarHistorialPagos()`), de modo que la lista en pantalla ya esté actualizada cuando el usuario recupere el control.
 
 ---
 
-## FASE 3 — Rediseño UX/UI: `Mi Perfil` + `Configuración Pagos` (Pestañas `Presupuestos` y `Personas`)
+## Fase 3 — Rediseño de `Resumen del Viaje` (Sin Subtipologías Globales, Desglose por Persona)
 
 ### Archivos a leer/modificar
-- Leer/Editar: `src/frontend/index.html`, `src/frontend/js_core.html`, `src/frontend/view_config.html`, `src/frontend/js_historial_config.html`
-- Crear: `src/frontend/view_perfil.html` (o modal/vista dedicada de Perfil)
+- `src/frontend/view_resumen.html`
+- `src/frontend/js_resumen_pagos.html`
 
 ### Tareas
-1. **Cabecera y Navegación (`src/frontend/index.html` y `src/frontend/js_core.html`):**
-   - Renombrar la pestaña `Ajustes Admin` a **`Configuración Pagos`** (escritorio) y **`Config. Pagos`** (móvil).
-   - Quitar la chapa estática `Carolina` y convertirla en un botón interactivo **`Mi Perfil`** (mostrando icono/nombre `Carolina`), accesible también en móvil.
-   - Al pulsar **`Mi Perfil`**, navegar a la vista/panel `view_perfil.html` donde se muestra:
-     - Información básica: Usuario (`Carolina`), Rol (`Administrador`), estado de sesión temporal (máx. 1 hora).
-     - Formulario de **Cambiar Contraseña** (contraseña actual, nueva contraseña y confirmación), **eliminando** este formulario de `view_config.html`.
-2. **Dividir `Configuración Pagos` (`src/frontend/view_config.html`) en 2 sub-pestañas claras:**
-   - Barra superior de sub-pestañas bien visible (2 botones grandes estilo selector):
-     - **Botón 1: `Presupuestos`**
-     - **Botón 2: `Personas`**
-   - **Sub-pestaña `Presupuestos`:**
-     - Listado/selector de presupuestos existentes + botón **`+ Nuevo presupuesto`**.
-     - Formulario limpio para crear/editar un presupuesto (`Nombre`, `Tope total por persona`, `Moneda`, `Descripción`, `Activo`).
-     - Al seleccionar o abrir un presupuesto: panel inferior claro **"Partidas / Subtipologías de este presupuesto"** con su suma vs. tope del presupuesto, alta/edición de partidas y botones **Subir / Bajar** prioridad.
-   - **Sub-pestaña `Personas`:**
-     - Formulario limpio de alta/edición de participante con:
-       - **Desplegable obligatorio: `Presupuesto asignado`** (muestra nombre y tope de cada presupuesto activo).
-       - Nombre, Contacto, Notas.
-       - **Toggle `Tope del Presupuesto` vs `Tope Manual`** (mostrando en texto claro cuál es el tope heredado del presupuesto seleccionado).
-     - Lista de participantes mostrando claramente un badge con **el presupuesto al que está vinculado cada uno**, su objetivo, y botones Editar / Eliminar.
-3. **Blindaje de errores y feedback en `js_historial_config.html`:**
-   - Añadir `.catch(err => showToast('error', err.message || ...))` en **todas** las llamadas `callServer(...)`.
-   - Deshabilitar el botón de submit (`Guardando...`) durante la petición para evitar dobles clics y mostrar mensajes claros si falta algún campo.
-
-### Criterios de Aceptación Fase 3
-- [ ] El botón `Mi Perfil` abre el perfil de Carolina con sus datos básicos y cambio de contraseña (ya no aparece dentro de Configuración Pagos).
-- [ ] La pestaña se llama `Configuración Pagos` y tiene dos botones claros en sub-pestañas: `Presupuestos` y `Personas`.
-- [ ] Al crear o editar una persona se elige obligatoriamente a qué presupuesto pertenece.
-- [ ] Ningún botón Guardar falla en silencio: siempre muestra toast verde si guardó o toast rojo con el motivo exacto si hubo error.
+1. **Limpiar `src/frontend/view_resumen.html`:**
+   - **Eliminar** el bloque `<div ...>Progreso por Subtipología</div>` (`#resumen-subtipologias`).
+   - Mantener los 4 **KPIs globales** (`Recaudado Total`, `Objetivo Grupo`, `Pendiente Total`, `Participantes`) y la tarjeta de **Participantes** con su buscador.
+2. **Mejorar el desglose individual en `src/frontend/js_resumen_pagos.html`:**
+   - En `renderResumen(data)`: quitar el renderizado de `#resumen-subtipologias`.
+   - En `renderListaPersonasResumen(personas, moneda)`:
+     - Mostrar claramente para cada persona su **Presupuesto**, **Objetivo**, **Pagado**, **Falta** y barra de progreso.
+     - Para cada persona (y especialmente visible/destacado si `p.TotalPagado > 0`), mostrar su **desglose individual de cómo se ha dividido su presupuesto** entre sus partidas/subtipologías (ej. nombre de partida, `pagado / tope`, y cuánto falta en esa partida, con barra/indicador limpio; si todavía no ha pagado nada, indicarlo brevemente o mantener el desglose colapsado).
 
 ---
 
-## FASE 4 — Adaptación de `Resumen`, `Registrar Pago`, `Historial` y QA Final
+## Fase 4 — QA Local y Sincronización Documental
 
-### Archivos a leer/modificar
-- Leer/Editar: `src/frontend/view_resumen.html`, `src/frontend/view_pagos.html`, `src/frontend/view_historial.html`, `src/frontend/js_resumen_pagos.html`, `src/frontend/js_historial_config.html`
-- Documentación: `contexto.md`, `docs/funcional_tecnico.md`, `docs/arquitectura.md`
+1. Ejecutar validación sintáctica con Node (`vm.Script`) sobre todo `src/`.
+2. Verificar Clean Code (sin variables sin usar, sin código muerto, sin React/JSX).
+3. Actualizar `docs/funcional_tecnico.md` y `contexto.md` si cambia algún detalle de contrato.
 
-### Tareas
-1. **`Registrar Pago` (`view_pagos.html` + `js_resumen_pagos.html`):**
-   - Si todavía no existen presupuestos, subtipologías activas o personas registradas, mostrar un banner claro con botones directos (**"Ir a Configuración Pagos > Presupuestos"** / **"Ir a Personas"**).
-   - Al elegir una persona, mostrar debajo su **Presupuesto asignado**, objetivo, pagado y faltante, y calcular automáticamente el reparto según las partidas/prioridades de **su** presupuesto.
-   - Asegurar `.catch(...)` en `previsualizarDistribucion` y `registrarPago`.
-2. **`Resumen` e `Historial`:**
-   - En `Resumen`, mostrar el badge del presupuesto junto a cada persona (y filtro opcional por presupuesto si hay más de uno).
-   - En `Historial`, mostrar la etiqueta del presupuesto en cada movimiento registrado.
-3. **QA y Sincronización Documental:**
-   - Ejecutar validación sintáctica con Node (`vm.Script`) sobre todos los archivos `.json`, `.gs` y `.html` de `src/`.
-   - Verificar Clean Code (sin variables sin usar, sin código muerto, sin React/JSX).
-   - Actualizar `contexto.md`, `docs/funcional_tecnico.md` y `docs/arquitectura.md` si cambió algún archivo o columna.
-
-### Criterios de Aceptación Fase 4
-- [ ] Flujo completo verificado: crear Presupuesto -> añadir Partidas/Subtipologías -> crear Persona vinculada a ese Presupuesto -> Registrar Pago -> ver la fila creada en la hoja `Pagos` del Excel y en `Auditoria` + `Historial`.
-- [ ] Validación sintáctica local con Node en verde sin errores.
+### Criterios de Aceptación Globales
+- [ ] `Historial > Auditoría` carga todos los eventos con fecha y hora exacta sin error.
+- [ ] Al crear, editar o eliminar cualquier registro aparece el modal bloqueante hasta terminar y recargar la lista (imposible disparar doble clic o `"Persona no encontrada."`).
+- [ ] Si un presupuesto no tiene personas ni pagos, permite confirmar el borrado junto con sus partidas vacías.
+- [ ] `Resumen del Viaje` muestra el estado de todas las personas y el desglose individual de cómo se ha dividido su presupuesto (sin bloque grupal de subtipologías).
+- [ ] Validación sintáctica local con Node en verde.
