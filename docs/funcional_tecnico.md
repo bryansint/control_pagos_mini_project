@@ -44,7 +44,7 @@
   1. Se toman las subtipologías activas pertenecientes al **`ID_Presupuesto`** de esa persona, ordenadas por `Prioridad` (`1` primero).
   2. Se calcula cuánto ha pagado ya esa persona en cada subtipología (`pagadoSub`) y cuánto le falta para cubrir su `TopePorPersona`.
   3. El importe del nuevo ingreso se asigna secuencialmente a cada subtipología pendiente hasta agotar el importe ingresado (editable en vista previa antes de confirmar).
-  4. Si sobra importe tras cubrir todas las partidas activas, se asigna a la última subtipología prioritaria con aviso visual antes de guardar.
+  4. Si sobra importe tras cubrir todas las partidas activas (o si el presupuesto aún no tiene partidas configuradas, o el pago supera el tope de la persona), se muestra un aviso claro de **excedente** y todo el sobrante se asigna a la partida especial **`Excedente`** (creándola automáticamente en ese presupuesto si no existe), permitiendo además editar el desglose manualmente antes de guardar o editar el movimiento posteriormente desde `Historial`.
 
 ### 3.3. Borrado Físico Completo + Auditoría Inmutable
 - Cuando se elimina un pago (o movimiento) o una persona por equivocación:

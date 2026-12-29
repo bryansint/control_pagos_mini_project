@@ -66,6 +66,12 @@
       var estadoClass = p.Faltante <= 0 ? 'text-emerald-600' : 'text-amber-600';
 
       var desgloseHtml = (p.DesgloseSubtipologias || []).map(function (d) {
+        if (d.esExcedente || d.tope === 0) {
+          return '<div class="py-1.5 border-b border-slate-100 last:border-0 flex justify-between text-xs">' +
+            '<span class="text-indigo-700 font-medium">' + escapeHtml(d.nombre) + '</span>' +
+            '<span class="font-semibold text-indigo-700">Excedente acumulado: ' + formatMoney(d.pagado, p.Moneda || moneda) + '</span>' +
+          '</div>';
+        }
         var pctSub = d.tope > 0 ? Math.min(100, Math.round((d.pagado / d.tope) * 100)) : 0;
         return '<div class="py-1.5 border-b border-slate-100 last:border-0 space-y-1">' +
           '<div class="flex justify-between text-xs">' +
@@ -91,10 +97,11 @@
               (p.TipoTope === 'MANUAL' ? 'Manual' : 'Presupuesto') +
             '</span>' +
           '</div>' +
-          '<div class="flex items-center gap-3 text-xs">' +
+          '<div class="flex items-center gap-3 text-xs flex-wrap">' +
             '<span class="text-slate-500">Objetivo: <strong>' + formatMoney(p.ObjetivoAplicado, moneda) + '</strong></span>' +
             '<span class="text-teal-700">Pagado: <strong>' + formatMoney(p.TotalPagado, moneda) + '</strong></span>' +
             '<span class="' + estadoClass + '">Falta: <strong>' + formatMoney(p.Faltante, moneda) + '</strong></span>' +
+            (p.Excedente > 0 ? '<span class="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 font-semibold">Excedente: +' + formatMoney(p.Excedente, moneda) + '</span>' : '') +
           '</div>' +
         '</div>' +
         '<div class="h-2 rounded-full bg-slate-100 overflow-hidden">' +
@@ -216,18 +223,27 @@
             return;
           }
           currentPreviewLineas = res.data.lineas || [];
-          if (res.data.hayRemanente) {
-            warnEl.textContent = res.data.mensajeRemanente;
+          var warnTextEl = document.getElementById('pago-preview-warning-text');
+          if ((res.data.hayExcedentePartidas || res.data.superaTopePersona) && res.data.mensajeExcedente) {
+            if (warnTextEl) {
+              warnTextEl.textContent = res.data.mensajeExcedente;
+            }
             warnEl.classList.remove('hidden');
           } else {
             warnEl.classList.add('hidden');
           }
 
           listEl.innerHTML = currentPreviewLineas.map(function (l, idx) {
+            var badgeExc = l.esExcedente
+              ? '<span class="ml-1.5 text-[10px] px-1.5 py-0.5 rounded-full bg-indigo-100 text-indigo-700 font-semibold">Automática / Excedente</span>'
+              : '';
+            var subInfo = l.esExcedente
+              ? 'Saldo sin asignar a partidas específicas'
+              : 'Pendiente previo: ' + formatMoney(l.pendienteAntes);
             return '<div class="flex items-center justify-between gap-3 bg-white rounded-xl border border-slate-200 px-3 py-2">' +
               '<div class="min-w-0">' +
-                '<p class="text-xs font-semibold text-slate-800 truncate">' + escapeHtml(l.prioridad + '. ' + l.nombre) + '</p>' +
-                '<p class="text-[11px] text-slate-500">Pendiente previo: ' + formatMoney(l.pendienteAntes) + '</p>' +
+                '<p class="text-xs font-semibold text-slate-800 truncate">' + escapeHtml((l.esExcedente ? '' : l.prioridad + '. ') + l.nombre) + badgeExc + '</p>' +
+                '<p class="text-[11px] text-slate-500">' + subInfo + '</p>' +
               '</div>' +
               '<input type="number" step="0.01" min="0" data-preview-idx="' + idx + '" value="' + Number(l.importe).toFixed(2) + '" class="preview-line-input w-28 rounded-lg border border-slate-300 px-2.5 py-1 text-right text-sm font-semibold" />' +
             '</div>';
@@ -281,6 +297,19 @@
     }
 
     var pagoForm = document.getElementById('pago-form');
+    var btnCancelEditPago = document.getElementById('pago-cancel-edit');
+    if (btnCancelEditPago && pagoForm) {
+      btnCancelEditPago.addEventListener('click', function () {
+        AppState.editingMovimientoId = null;
+        pagoForm.reset();
+        btnCancelEditPago.classList.add('hidden');
+        document.getElementById('pago-submit').textContent = 'Confirmar y Registrar Pago';
+        document.getElementById('pago-fecha').value = new Date().toISOString().slice(0, 10);
+        document.getElementById('pago-preview-list').textContent = 'Selecciona una persona e indica un importe para calcular el reparto.';
+        document.getElementById('pago-preview-warning').classList.add('hidden');
+        currentPreviewLineas = [];
+      });
+    }
     if (pagoForm) {
       pagoForm.addEventListener('submit', function (e) {
         e.preventDefault();
@@ -291,35 +320,45 @@
         var metodoPago = document.getElementById('pago-metodo').value;
         var concepto = document.getElementById('pago-concepto').value.trim();
 
+        var isEditing = Boolean(AppState.editingMovimientoId);
+        var movId = AppState.editingMovimientoId;
         submitBtn.disabled = true;
-        submitBtn.textContent = 'Registrando...';
+        submitBtn.textContent = isEditing ? 'Actualizando...' : 'Registrando...';
 
-        runWithProcessing('Registrando pago en el Excel, espera un momento...', function () {
-          return callServer('registrarPago', AppState.token, {
+        runWithProcessing(isEditing ? 'Actualizando pago en el Excel...' : 'Registrando pago en el Excel, espera un momento...', function () {
+          var payload = {
             personaId: personaId,
             importeTotal: importeTotal,
             fechaPago: fechaPago,
             metodoPago: metodoPago,
             concepto: concepto,
             distribucionCustom: currentPreviewLineas
-          }).then(function (res) {
+          };
+          var req = isEditing
+            ? callServer('actualizarPago', AppState.token, movId, payload)
+            : callServer('registrarPago', AppState.token, payload);
+
+          return req.then(function (res) {
             if (!res || !res.ok) {
-              showToast('error', (res && res.message) || 'No se pudo registrar el pago.');
+              showToast('error', (res && res.message) || 'No se pudo guardar el pago.');
               return;
             }
-            showToast('success', 'Pago registrado correctamente.');
+            showToast('success', isEditing ? 'Pago actualizado correctamente.' : 'Pago registrado correctamente.');
+            AppState.editingMovimientoId = null;
             AppState.resumenCache = null;
             pagoForm.reset();
+            document.getElementById('pago-cancel-edit').classList.add('hidden');
             document.getElementById('pago-fecha').value = new Date().toISOString().slice(0, 10);
             document.getElementById('pago-preview-list').textContent = 'Selecciona una persona e indica un importe para calcular el reparto.';
+            document.getElementById('pago-preview-warning').classList.add('hidden');
             currentPreviewLineas = [];
             return prepararVistaPagos();
           }).catch(function (err) {
-            showToast('error', err.message || 'Error al registrar pago.');
+            showToast('error', err.message || 'Error al guardar pago.');
           });
         }).finally(function () {
           submitBtn.disabled = false;
-          submitBtn.textContent = 'Confirmar y Registrar Pago';
+          submitBtn.textContent = AppState.editingMovimientoId ? 'Guardar Cambios del Pago' : 'Confirmar y Registrar Pago';
         });
       });
     }

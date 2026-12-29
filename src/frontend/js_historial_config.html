@@ -70,8 +70,9 @@
             '<p class="text-xs text-slate-500">Fecha pago: ' + escapeHtml(it.fechaPago) + ' · Registro: ' + escapeHtml(it.fechaHoraRegistro) + '</p>' +
             (it.concepto ? '<p class="text-xs text-slate-600">' + escapeHtml(it.concepto) + '</p>' : '') +
           '</div>' +
-          '<div class="flex items-center justify-between sm:justify-end gap-3">' +
-            '<span class="text-base font-bold text-slate-900">' + formatMoney(it.importe) + '</span>' +
+          '<div class="flex items-center justify-between sm:justify-end gap-2">' +
+            '<span class="text-base font-bold text-slate-900 mr-1">' + formatMoney(it.importe) + '</span>' +
+            '<button type="button" onclick="editarMovimientoUI(\'' + escapeHtml(it.idMovimiento) + '\', \'' + escapeHtml(it.idPersona) + '\', ' + Number(it.importe) + ', \'' + escapeHtml(it.fechaPago) + '\', \'' + escapeHtml(it.metodoPago) + '\', \'' + escapeHtml(it.concepto || '') + '\')" class="px-3 py-1.5 rounded-lg bg-teal-50 text-teal-700 text-xs font-semibold hover:bg-teal-100 transition">Editar</button>' +
             '<button type="button" onclick="eliminarMovimientoUI(\'' + escapeHtml(it.idMovimiento) + '\')" class="px-3 py-1.5 rounded-lg bg-rose-50 text-rose-600 text-xs font-semibold hover:bg-rose-100 transition">Eliminar</button>' +
           '</div>' +
         '</div>';
@@ -79,6 +80,21 @@
     }).catch(function (err) {
       showToast('error', err.message || 'Error al consultar historial.');
     });
+  }
+
+  function editarMovimientoUI(movimientoId, personaId, importe, fechaPago, metodoPago, concepto) {
+    AppState.editingMovimientoId = movimientoId;
+    navigateTo('pagos');
+    setTimeout(function () {
+      document.getElementById('pago-persona').value = personaId;
+      document.getElementById('pago-importe').value = Number(importe).toFixed(2);
+      document.getElementById('pago-fecha').value = fechaPago;
+      document.getElementById('pago-metodo').value = metodoPago || 'Bizum';
+      document.getElementById('pago-concepto').value = concepto || '';
+      document.getElementById('pago-submit').textContent = 'Guardar Cambios del Pago';
+      document.getElementById('pago-cancel-edit').classList.remove('hidden');
+      actualizarInfoPersonaPago();
+    }, 100);
   }
 
   function eliminarMovimientoUI(movimientoId) {

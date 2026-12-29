@@ -51,13 +51,19 @@
         <h3 class="text-xs sm:text-sm font-bold text-slate-800">Vista previa del reparto por prioridad</h3>
         <span id="pago-preview-total" class="text-xs font-semibold text-teal-700">Total: 0,00 €</span>
       </div>
-      <p id="pago-preview-warning" class="hidden text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2"></p>
+      <div id="pago-preview-warning" class="hidden text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2.5 space-y-1.5">
+        <p id="pago-preview-warning-text"></p>
+        <button type="button" onclick="navigateTo('config')" class="underline font-semibold text-amber-900 hover:text-amber-700">Crear nueva subtipología en Configuración Pagos</button>
+      </div>
       <div id="pago-preview-list" class="space-y-2 text-sm text-slate-500">
         Selecciona una persona e indica un importe para calcular el reparto.
       </div>
     </div>
 
-    <div class="flex justify-end">
+    <div class="flex justify-end gap-2">
+      <button id="pago-cancel-edit" type="button" class="hidden px-4 py-2.5 rounded-xl bg-slate-100 text-slate-700 font-semibold text-sm hover:bg-slate-200 transition">
+        Cancelar edición
+      </button>
       <button id="pago-submit" type="submit" class="w-full sm:w-auto px-6 py-2.5 rounded-xl bg-teal-600 hover:bg-teal-700 text-white font-semibold text-sm transition disabled:opacity-60">
         Confirmar y Registrar Pago
       </button>

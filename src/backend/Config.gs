@@ -6,6 +6,7 @@ var APP_CONFIG = {
   APP_NAME: 'Control de Pagos — Viaje a Turquía',
   TIMEZONE: 'Europe/Madrid',
   SESSION_TTL_SECONDS: 3600,
+  NOMBRE_SUBTIPOLOGIA_EXCEDENTE: 'Excedente',
   ROLES: {
     ADMIN: 'admin',
     USER: 'usuario'

@@ -257,6 +257,7 @@ function listarPersonasResumen(token) {
         nombre: s.Nombre,
         prioridad: s.Prioridad,
         tope: s.TopePorPersona,
+        esExcedente: String(s.Nombre || '').trim().toLowerCase() === APP_CONFIG.NOMBRE_SUBTIPOLOGIA_EXCEDENTE.toLowerCase(),
         pagado: pagadoSub,
         faltante: round2_(Math.max(0, s.TopePorPersona - pagadoSub))
       };

@@ -4,10 +4,44 @@
  */
 
 /**
+ * Busca o crea la subtipología especial "Excedente" dentro de un presupuesto (bajo withScriptLock).
+ * @param {string} presupuestoId
+ * @param {string} actor
+ * @returns {string} ID de la subtipología Excedente
+ */
+function asegurarSubtipologiaExcedente_(presupuestoId, actor) {
+  var nombreExc = APP_CONFIG.NOMBRE_SUBTIPOLOGIA_EXCEDENTE;
+  var existentes = readSheetObjects(APP_CONFIG.SHEETS.SUBTIPOLOGIAS);
+  for (var i = 0; i < existentes.length; i++) {
+    var s = existentes[i];
+    if (
+      String(s.ID_Presupuesto || 'PRE_DEFAULT').trim() === presupuestoId &&
+      isTruthyFlag(s.Activa) &&
+      String(s.Nombre || '').trim().toLowerCase() === nombreExc.toLowerCase()
+    ) {
+      return String(s.ID);
+    }
+  }
+
+  var nueva = {
+    ID: 'SUB_' + Utilities.getUuid().slice(0, 8),
+    ID_Presupuesto: presupuestoId,
+    Nombre: nombreExc,
+    TopePorPersona: 0,
+    Prioridad: 999,
+    Activa: true
+  };
+  appendSheetObject(APP_CONFIG.SHEETS.SUBTIPOLOGIAS, nueva);
+  registrarAuditoria('INSERT', 'Subtipologia', nueva.ID, actor || 'sistema', nueva);
+  return nueva.ID;
+}
+
+/**
  * Calcula la distribución automática de un importe para una persona según prioridades activas.
+ * Si no hay partidas o hay sobrante, lo dirige a la partida especial "Excedente".
  * @param {string} personaId
  * @param {number} importe
- * @returns {{ lineas: Array<Object>, hayRemanente: boolean, mensajeRemanente: string }}
+ * @returns {Object}
  */
 function calcularDistribucionAutomatica(personaId, importe) {
   var personas = readSheetObjects(APP_CONFIG.SHEETS.PERSONAS);
@@ -31,9 +65,12 @@ function calcularDistribucionAutomatica(personaId, importe) {
       break;
     }
   }
-  var nombrePresupuesto = preObj ? String(preObj.Nombre) : presupuestoId;
+  var topePresupuesto = preObj ? round2_(preObj.TopeTotal) : 0;
+  var tipoTope = String(persona.TipoTope || 'GENERAL').toUpperCase();
+  var objetivoPersona = tipoTope === 'MANUAL' ? round2_(persona.ObjetivoManual) : topePresupuesto;
 
-  var subtipologias = readSheetObjects(APP_CONFIG.SHEETS.SUBTIPOLOGIAS)
+  var nombreExc = APP_CONFIG.NOMBRE_SUBTIPOLOGIA_EXCEDENTE.toLowerCase();
+  var todasActivas = readSheetObjects(APP_CONFIG.SHEETS.SUBTIPOLOGIAS)
     .filter(function (s) {
       return isTruthyFlag(s.Activa) && String(s.ID_Presupuesto || 'PRE_DEFAULT').trim() === presupuestoId;
     })
@@ -44,30 +81,40 @@ function calcularDistribucionAutomatica(personaId, importe) {
         TopePorPersona: round2_(s.TopePorPersona),
         Prioridad: Number(s.Prioridad || 999)
       };
-    })
-    .sort(function (a, b) {
-      return a.Prioridad - b.Prioridad;
     });
 
-  if (subtipologias.length === 0) {
-    throw new Error('El presupuesto "' + nombrePresupuesto + '" no tiene partidas/subtipologías activas configuradas.');
-  }
+  var partidaExcedente = null;
+  var partidasNormales = [];
+  todasActivas.forEach(function (s) {
+    if (s.Nombre.trim().toLowerCase() === nombreExc) {
+      partidaExcedente = s;
+    } else {
+      partidasNormales.push(s);
+    }
+  });
+  partidasNormales.sort(function (a, b) {
+    return a.Prioridad - b.Prioridad;
+  });
 
   var pagosPersona = readSheetObjects(APP_CONFIG.SHEETS.PAGOS).filter(function (p) {
     return String(p.ID_Persona) === String(personaId);
   });
 
   var pagadoPorSub = {};
+  var totalPagadoActual = 0;
   pagosPersona.forEach(function (p) {
     var sid = String(p.ID_Subtipologia);
-    pagadoPorSub[sid] = (pagadoPorSub[sid] || 0) + Number(p.Importe || 0);
+    var imp = Number(p.Importe || 0);
+    pagadoPorSub[sid] = (pagadoPorSub[sid] || 0) + imp;
+    totalPagadoActual += imp;
   });
+  totalPagadoActual = round2_(totalPagadoActual);
 
   var restante = round2_(importe);
   var lineas = [];
 
-  for (var i = 0; i < subtipologias.length; i++) {
-    var sub = subtipologias[i];
+  for (var i = 0; i < partidasNormales.length; i++) {
+    var sub = partidasNormales[i];
     var yaPagado = round2_(pagadoPorSub[sub.ID] || 0);
     var pendiente = round2_(Math.max(0, sub.TopePorPersona - yaPagado));
     var asignado = 0;
@@ -84,36 +131,63 @@ function calcularDistribucionAutomatica(personaId, importe) {
       tope: sub.TopePorPersona,
       yaPagado: yaPagado,
       pendienteAntes: pendiente,
+      esExcedente: false,
       importe: asignado
     });
   }
 
-  var hayRemanente = restante > 0;
-  var mensajeRemanente = '';
-  if (hayRemanente && lineas.length > 0) {
-    var ultima = lineas[lineas.length - 1];
-    ultima.importe = round2_(ultima.importe + restante);
-    mensajeRemanente = 'El importe supera el pendiente de todas las subtipologías. El excedente (' +
-      restante.toFixed(2) + ' €) se ha asignado a "' + ultima.nombre + '".';
-    restante = 0;
+  var hayExcedentePartidas = restante > 0;
+  var importeExcedentePartidas = round2_(restante);
+  if (hayExcedentePartidas) {
+    lineas.push({
+      idSubtipologia: partidaExcedente ? partidaExcedente.ID : '__AUTO_EXCEDENTE__',
+      nombre: APP_CONFIG.NOMBRE_SUBTIPOLOGIA_EXCEDENTE,
+      prioridad: 999,
+      tope: 0,
+      yaPagado: partidaExcedente ? round2_(pagadoPorSub[partidaExcedente.ID] || 0) : 0,
+      pendienteAntes: 0,
+      esExcedente: true,
+      crearaAutomaticamente: !partidaExcedente,
+      importe: importeExcedentePartidas
+    });
   }
 
   // Ajuste de céntimo residual para cuadrar exactamente con el importe total
   var sumaActual = round2_(lineas.reduce(function (acc, l) { return acc + l.importe; }, 0));
   var diff = round2_(round2_(importe) - sumaActual);
   if (Math.abs(diff) >= 0.01 && lineas.length > 0) {
-    for (var j = lineas.length - 1; j >= 0; j--) {
-      if (lineas[j].importe > 0 || j === 0) {
-        lineas[j].importe = round2_(lineas[j].importe + diff);
-        break;
-      }
-    }
+    lineas[lineas.length - 1].importe = round2_(lineas[lineas.length - 1].importe + diff);
+  }
+
+  var nuevoTotalPersona = round2_(totalPagadoActual + round2_(importe));
+  var excesoSobreTopePersona = round2_(Math.max(0, nuevoTotalPersona - objetivoPersona));
+  var superaTopePersona = objetivoPersona > 0 && excesoSobreTopePersona > 0;
+
+  var mensajes = [];
+  if (superaTopePersona) {
+    mensajes.push(
+      'Con este ingreso, ' + persona.Nombre + ' acumulará ' + nuevoTotalPersona.toFixed(2) +
+      ' € (supera su tope de ' + objetivoPersona.toFixed(2) + ' € en +' + excesoSobreTopePersona.toFixed(2) + ' €).'
+    );
+  }
+  if (hayExcedentePartidas) {
+    mensajes.push(
+      'Sobran ' + importeExcedentePartidas.toFixed(2) + ' € sin asignar a partidas específicas. ' +
+      'Se enviarán automáticamente a la subtipología "Excedente"' +
+      (!partidaExcedente ? ' (se creará automáticamente si no existe).' : '.')
+    );
   }
 
   return {
     lineas: lineas,
-    hayRemanente: hayRemanente,
-    mensajeRemanente: mensajeRemanente
+    hayExcedentePartidas: hayExcedentePartidas,
+    importeExcedentePartidas: importeExcedentePartidas,
+    superaTopePersona: superaTopePersona,
+    objetivoPersona: objetivoPersona,
+    nuevoTotalPersona: nuevoTotalPersona,
+    excesoSobreTopePersona: excesoSobreTopePersona,
+    crearaSubtipologiaExcedente: hayExcedentePartidas && !partidaExcedente,
+    mensajeExcedente: mensajes.join(' ')
   };
 }
 
@@ -209,6 +283,10 @@ function registrarPago(token, pagoPayload) {
         if (impLinea <= 0) {
           return;
         }
+        var subId = String(linea.idSubtipologia || '');
+        if (subId === '__AUTO_EXCEDENTE__') {
+          subId = asegurarSubtipologiaExcedente_(presupuestoId, auth.usuario);
+        }
         var fila = {
           ID_Pago: 'PAG_' + Utilities.getUuid().slice(0, 8),
           ID_Movimiento: idMovimiento,
@@ -216,7 +294,7 @@ function registrarPago(token, pagoPayload) {
           FechaPago: fechaPago,
           ID_Persona: personaId,
           ID_Presupuesto: presupuestoId,
-          ID_Subtipologia: String(linea.idSubtipologia),
+          ID_Subtipologia: subId,
           Importe: impLinea,
           MetodoPago: metodoPago,
           Concepto: concepto,
