@@ -26,6 +26,7 @@ function hashPassword(password, salt) {
  * @returns {{ ok: boolean, code: string, message: string, data: Object|null }}
  */
 function loginUsuario(username, password) {
+  ensureSchemaReady();
   var userClean = String(username || '').trim();
   var passClean = String(password || '');
   if (!userClean || !passClean) {
@@ -41,7 +42,7 @@ function loginUsuario(username, password) {
     }
   }
 
-  if (!encontrado || encontrado.Activo !== true) {
+  if (!encontrado || !isTruthyFlag(encontrado.Activo)) {
     return buildResponse(false, APP_CONFIG.RESPONSE_CODES.UNAUTHORIZED, 'Usuario o contraseña incorrectos.', null);
   }
 

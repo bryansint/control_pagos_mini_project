@@ -149,7 +149,7 @@
 
   function navigateTo(tab) {
     AppState.currentTab = tab;
-    ['resumen', 'pagos', 'historial', 'config'].forEach(function (name) {
+    ['resumen', 'pagos', 'historial', 'config', 'perfil'].forEach(function (name) {
       var view = document.getElementById('tab-' + name);
       if (view) {
         view.classList.toggle('hidden', name !== tab);
@@ -184,7 +184,11 @@
     document.getElementById('view-main').classList.remove('hidden');
     var badge = document.getElementById('header-user-badge');
     if (badge) {
-      badge.textContent = AppState.usuario || 'Admin';
+      badge.textContent = '(' + (AppState.usuario || 'Admin') + ')';
+    }
+    var perfilUser = document.getElementById('perfil-usuario');
+    if (perfilUser) {
+      perfilUser.textContent = AppState.usuario || 'Carolina';
     }
     navigateTo('resumen');
   }

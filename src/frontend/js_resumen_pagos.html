@@ -94,8 +94,11 @@
         '<div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">' +
           '<div class="flex items-center gap-2 flex-wrap">' +
             '<span class="font-bold text-sm text-slate-900">' + escapeHtml(p.Nombre) + '</span>' +
+            '<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full bg-teal-50 text-teal-700 border border-teal-200">' +
+              escapeHtml(p.PresupuestoNombre || 'Presupuesto') +
+            '</span>' +
             '<span class="text-[11px] font-semibold px-2 py-0.5 rounded-full border ' + badgeClass + '">' +
-              (p.TipoTope === 'MANUAL' ? 'Manual' : 'General') +
+              (p.TipoTope === 'MANUAL' ? 'Manual' : 'Presupuesto') +
             '</span>' +
           '</div>' +
           '<div class="flex items-center gap-3 text-xs">' +
@@ -161,14 +164,26 @@
       var sel = document.getElementById('pago-persona');
       var prevVal = sel.value;
       var personas = res.data.personas || [];
+      var banner = document.getElementById('pago-empty-banner');
+      var bannerText = document.getElementById('pago-empty-text');
+      if (banner && bannerText) {
+        if (personas.length === 0) {
+          bannerText.textContent = 'Aún no hay participantes registrados. Crea un presupuesto, sus partidas y añade participantes en Configuración Pagos.';
+          banner.classList.remove('hidden');
+        } else {
+          banner.classList.add('hidden');
+        }
+      }
       sel.innerHTML = '<option value="">Selecciona una persona...</option>' +
         personas.map(function (p) {
-          return '<option value="' + escapeHtml(p.ID) + '">' + escapeHtml(p.Nombre) + '</option>';
+          return '<option value="' + escapeHtml(p.ID) + '">' + escapeHtml(p.Nombre) + ' (' + escapeHtml(p.PresupuestoNombre || '') + ')</option>';
         }).join('');
       if (prevVal) {
         sel.value = prevVal;
       }
       actualizarInfoPersonaPago();
+    }).catch(function (err) {
+      showToast('error', err.message || 'Error al cargar participantes.');
     });
   }
 
@@ -182,7 +197,7 @@
       return item.ID === sel.value;
     });
     info.textContent = p
-      ? 'Objetivo: ' + formatMoney(p.ObjetivoAplicado) + ' · Pagado: ' + formatMoney(p.TotalPagado) + ' · Falta: ' + formatMoney(p.Faltante)
+      ? 'Presupuesto: ' + (p.PresupuestoNombre || '-') + ' · Objetivo: ' + formatMoney(p.ObjetivoAplicado, p.Moneda) + ' · Pagado: ' + formatMoney(p.TotalPagado, p.Moneda) + ' · Falta: ' + formatMoney(p.Faltante, p.Moneda)
       : '';
     programarPreviewPago();
   }
@@ -232,6 +247,8 @@
             inp.addEventListener('input', actualizarSumaPreviewManual);
           });
           actualizarSumaPreviewManual();
+        }).catch(function (err) {
+          listEl.textContent = err.message || 'Error al calcular la vista previa.';
         });
     }, 250);
   }

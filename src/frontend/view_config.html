@@ -1,108 +1,126 @@
-<section id="tab-config" class="hidden space-y-6">
-  <div>
-    <h2 class="text-lg sm:text-xl font-bold text-slate-900">Ajustes de Administrador</h2>
-    <p class="text-xs sm:text-sm text-slate-500">Tope global, prioridades de subtipologías, participantes y seguridad</p>
+<section id="tab-config" class="hidden space-y-5">
+  <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+    <div>
+      <h2 class="text-lg sm:text-xl font-bold text-slate-900">Configuración Pagos</h2>
+      <p class="text-xs sm:text-sm text-slate-500">Organiza tus presupuestos con sus partidas y vincula a cada participante</p>
+    </div>
+    <div class="grid grid-cols-2 rounded-xl bg-slate-200/80 p-1 self-start w-full sm:w-auto">
+      <button id="cfg-subtab-btn-presupuestos" type="button" class="px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold bg-white text-slate-900 shadow-xs">Presupuestos</button>
+      <button id="cfg-subtab-btn-personas" type="button" class="px-4 py-2 rounded-lg text-xs sm:text-sm font-semibold text-slate-600">Personas</button>
+    </div>
   </div>
 
-  <!-- 1. Configuración Global -->
-  <form id="config-global-form" class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4">
-    <h3 class="text-sm font-bold text-slate-900">Parámetros del Viaje</h3>
-    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-      <div>
-        <label for="cfg-nombre-viaje" class="block text-xs font-semibold text-slate-600 mb-1">Nombre del viaje</label>
-        <input id="cfg-nombre-viaje" type="text" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-      </div>
-      <div>
-        <label for="cfg-objetivo-global" class="block text-xs font-semibold text-slate-600 mb-1">Tope mínimo global (€)</label>
-        <input id="cfg-objetivo-global" type="number" step="0.01" min="1" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-      </div>
-      <div>
-        <label for="cfg-moneda" class="block text-xs font-semibold text-slate-600 mb-1">Moneda</label>
-        <input id="cfg-moneda" type="text" maxlength="5" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm uppercase" />
-      </div>
-    </div>
-    <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-      <p id="cfg-suma-subtipologias" class="text-xs text-slate-500"></p>
-      <button type="submit" class="px-4 py-2 rounded-xl bg-teal-600 text-white text-sm font-semibold hover:bg-teal-700 transition">Guardar parámetros</button>
-    </div>
-  </form>
-
-  <!-- 2. Subtipologías y Prioridades -->
-  <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4">
-    <h3 class="text-sm font-bold text-slate-900">Subtipologías y Orden de Prioridad</h3>
-    <form id="subtipologia-form" class="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
-      <input id="sub-id" type="hidden" />
-      <div class="sm:col-span-2">
-        <label for="sub-nombre" class="block text-xs font-semibold text-slate-600 mb-1">Nombre</label>
-        <input id="sub-nombre" type="text" required placeholder="Ej. Billetes de avión" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-      </div>
-      <div>
-        <label for="sub-tope" class="block text-xs font-semibold text-slate-600 mb-1">Tope / persona (€)</label>
-        <input id="sub-tope" type="number" step="0.01" min="0" required placeholder="150" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-      </div>
-      <div class="flex gap-2">
-        <button type="submit" class="flex-1 px-4 py-2 rounded-xl bg-slate-800 text-white text-sm font-semibold hover:bg-slate-900 transition">Guardar</button>
-        <button id="sub-cancel-edit" type="button" class="hidden px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-sm">Cancelar</button>
-      </div>
-    </form>
-    <div id="config-subtipologias-list" class="space-y-2"></div>
-  </div>
-
-  <!-- 3. Gestión de Personas (Tope General vs Manual) -->
-  <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4">
-    <h3 class="text-sm font-bold text-slate-900">Participantes</h3>
-    <form id="persona-form" class="space-y-3">
-      <input id="per-id" type="hidden" />
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        <div>
-          <label for="per-nombre" class="block text-xs font-semibold text-slate-600 mb-1">Nombre</label>
-          <input id="per-nombre" type="text" required placeholder="Nombre completo" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-        </div>
-        <div>
-          <label for="per-contacto" class="block text-xs font-semibold text-slate-600 mb-1">Contacto (opcional)</label>
-          <input id="per-contacto" type="text" placeholder="Teléfono o email" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-        </div>
-        <div>
-          <label class="block text-xs font-semibold text-slate-600 mb-1">Tipo de tope</label>
-          <div class="grid grid-cols-2 rounded-xl bg-slate-100 p-1">
-            <button id="btn-tope-general" type="button" class="py-1.5 rounded-lg text-xs font-semibold bg-white text-teal-700 shadow-xs">Tope General</button>
-            <button id="btn-tope-manual" type="button" class="py-1.5 rounded-lg text-xs font-semibold text-slate-600">Tope Manual</button>
-          </div>
-          <input id="per-tipo-tope" type="hidden" value="GENERAL" />
-        </div>
+  <!-- Sub-pestaña 1: Presupuestos y sus Partidas/Subtipologías -->
+  <div id="cfg-subtab-presupuestos" class="space-y-5">
+    <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4">
+      <div class="flex items-center justify-between gap-2">
+        <h3 class="text-sm font-bold text-slate-900">Presupuestos</h3>
+        <button id="btn-nuevo-presupuesto" type="button" class="px-3 py-1.5 rounded-xl bg-teal-50 text-teal-700 text-xs font-semibold hover:bg-teal-100 transition">+ Nuevo presupuesto</button>
       </div>
 
-      <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-        <div id="per-manual-wrapper" class="hidden">
-          <label for="per-objetivo-manual" class="block text-xs font-semibold text-slate-600 mb-1">Tope manual (€)</label>
-          <input id="per-objetivo-manual" type="number" step="0.01" min="1" placeholder="500" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+      <form id="presupuesto-form" class="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+        <input id="pre-id" type="hidden" />
+        <div>
+          <label for="pre-nombre" class="block text-xs font-semibold text-slate-600 mb-1">Nombre</label>
+          <input id="pre-nombre" type="text" required placeholder="Ej. Viaje a Turquía" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
         </div>
-        <div class="sm:col-span-2">
-          <label for="per-notas" class="block text-xs font-semibold text-slate-600 mb-1">Notas (opcional)</label>
-          <input id="per-notas" type="text" placeholder="Observaciones" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+        <div>
+          <label for="pre-tope" class="block text-xs font-semibold text-slate-600 mb-1">Tope total / persona</label>
+          <input id="pre-tope" type="number" step="0.01" min="1" required placeholder="500" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+        </div>
+        <div>
+          <label for="pre-moneda" class="block text-xs font-semibold text-slate-600 mb-1">Moneda</label>
+          <input id="pre-moneda" type="text" maxlength="5" value="EUR" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm uppercase" />
         </div>
         <div class="flex gap-2">
-          <button type="submit" class="flex-1 px-4 py-2 rounded-xl bg-teal-600 text-white text-sm font-semibold hover:bg-teal-700 transition">Guardar persona</button>
-          <button id="per-cancel-edit" type="button" class="hidden px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-sm">Cancelar</button>
+          <button id="pre-submit" type="submit" class="flex-1 px-4 py-2 rounded-xl bg-teal-600 text-white text-sm font-semibold hover:bg-teal-700 transition disabled:opacity-60">Guardar</button>
+          <button id="pre-cancel-edit" type="button" class="hidden px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-sm">Cancelar</button>
         </div>
+        <div class="sm:col-span-4">
+          <label for="pre-descripcion" class="block text-xs font-semibold text-slate-600 mb-1">Descripción (opcional)</label>
+          <input id="pre-descripcion" type="text" placeholder="Notas sobre este presupuesto" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+        </div>
+      </form>
+
+      <div id="config-presupuestos-list" class="space-y-2"></div>
+    </div>
+
+    <!-- Panel inferior: Partidas / Subtipologías del presupuesto seleccionado -->
+    <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4">
+      <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div>
+          <h3 class="text-sm font-bold text-slate-900">Partidas / Subtipologías del presupuesto</h3>
+          <p id="cfg-suma-subtipologias" class="text-xs text-slate-500"></p>
+        </div>
+        <select id="sub-presupuesto-select" class="rounded-xl border border-slate-300 px-3 py-1.5 text-sm bg-white font-medium"></select>
       </div>
-    </form>
-    <div id="config-personas-list" class="space-y-2"></div>
+
+      <form id="subtipologia-form" class="grid grid-cols-1 sm:grid-cols-4 gap-3 items-end">
+        <input id="sub-id" type="hidden" />
+        <div class="sm:col-span-2">
+          <label for="sub-nombre" class="block text-xs font-semibold text-slate-600 mb-1">Nombre de partida</label>
+          <input id="sub-nombre" type="text" required placeholder="Ej. Billetes de avión" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+        </div>
+        <div>
+          <label for="sub-tope" class="block text-xs font-semibold text-slate-600 mb-1">Tope / persona (€)</label>
+          <input id="sub-tope" type="number" step="0.01" min="0" required placeholder="150" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+        </div>
+        <div class="flex gap-2">
+          <button id="sub-submit" type="submit" class="flex-1 px-4 py-2 rounded-xl bg-slate-800 text-white text-sm font-semibold hover:bg-slate-900 transition disabled:opacity-60">Guardar</button>
+          <button id="sub-cancel-edit" type="button" class="hidden px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-sm">Cancelar</button>
+        </div>
+      </form>
+
+      <div id="config-subtipologias-list" class="space-y-2"></div>
+    </div>
   </div>
 
-  <!-- 4. Seguridad -->
-  <form id="password-form" class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-3">
-    <h3 class="text-sm font-bold text-slate-900">Cambiar Contraseña</h3>
-    <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
-      <div>
-        <label for="pwd-actual" class="block text-xs font-semibold text-slate-600 mb-1">Contraseña actual</label>
-        <input id="pwd-actual" type="password" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-      </div>
-      <div>
-        <label for="pwd-nueva" class="block text-xs font-semibold text-slate-600 mb-1">Nueva contraseña</label>
-        <input id="pwd-nueva" type="password" minlength="4" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
-      </div>
-      <button type="submit" class="px-4 py-2 rounded-xl bg-slate-800 text-white text-sm font-semibold hover:bg-slate-900 transition">Actualizar clave</button>
+  <!-- Sub-pestaña 2: Personas -->
+  <div id="cfg-subtab-personas" class="hidden space-y-5">
+    <div class="bg-white rounded-2xl border border-slate-200 p-4 sm:p-5 space-y-4">
+      <h3 class="text-sm font-bold text-slate-900">Participantes</h3>
+      <form id="persona-form" class="space-y-3">
+        <input id="per-id" type="hidden" />
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          <div>
+            <label for="per-presupuesto" class="block text-xs font-semibold text-slate-600 mb-1">Presupuesto asignado</label>
+            <select id="per-presupuesto" required class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm bg-white"></select>
+          </div>
+          <div>
+            <label for="per-nombre" class="block text-xs font-semibold text-slate-600 mb-1">Nombre</label>
+            <input id="per-nombre" type="text" required placeholder="Nombre completo" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label for="per-contacto" class="block text-xs font-semibold text-slate-600 mb-1">Contacto (opcional)</label>
+            <input id="per-contacto" type="text" placeholder="Teléfono o email" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+          <div>
+            <label class="block text-xs font-semibold text-slate-600 mb-1">Tipo de tope</label>
+            <div class="grid grid-cols-2 rounded-xl bg-slate-100 p-1">
+              <button id="btn-tope-general" type="button" class="py-1.5 rounded-lg text-xs font-semibold bg-white text-teal-700 shadow-xs">Del Presupuesto</button>
+              <button id="btn-tope-manual" type="button" class="py-1.5 rounded-lg text-xs font-semibold text-slate-600">Tope Manual</button>
+            </div>
+            <input id="per-tipo-tope" type="hidden" value="GENERAL" />
+            <p id="per-tope-heredado-info" class="mt-1 text-[11px] text-slate-500"></p>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
+          <div id="per-manual-wrapper" class="hidden">
+            <label for="per-objetivo-manual" class="block text-xs font-semibold text-slate-600 mb-1">Tope manual (€)</label>
+            <input id="per-objetivo-manual" type="number" step="0.01" min="1" placeholder="500" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+          <div class="sm:col-span-2">
+            <label for="per-notas" class="block text-xs font-semibold text-slate-600 mb-1">Notas (opcional)</label>
+            <input id="per-notas" type="text" placeholder="Observaciones" class="w-full rounded-xl border border-slate-300 px-3 py-2 text-sm" />
+          </div>
+          <div class="flex gap-2">
+            <button id="per-submit" type="submit" class="flex-1 px-4 py-2 rounded-xl bg-teal-600 text-white text-sm font-semibold hover:bg-teal-700 transition disabled:opacity-60">Guardar persona</button>
+            <button id="per-cancel-edit" type="button" class="hidden px-3 py-2 rounded-xl bg-slate-100 text-slate-700 text-sm">Cancelar</button>
+          </div>
+        </div>
+      </form>
+      <div id="config-personas-list" class="space-y-2"></div>
     </div>
-  </form>
+  </div>
 </section>

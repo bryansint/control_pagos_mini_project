@@ -24,14 +24,8 @@ control_pagos_mini/
 │   ├── Buenas practicas.md            # Comandos rápidos clasp + GitHub
 │   ├── funcional_tecnico.md           # Stack, reglas de negocio y contratos API
 │   ├── arquitectura.md                # Este documento (estructura, módulos y esquema Sheets)
-│   └── tareas_agente/                 # Planes modulares de ejecución para agentes IA
-│       ├── 00_indice_planes.md
-│       ├── 01_plan_base_datos_y_auth.md
-│       ├── 02_plan_config_y_subtipologias.md
-│       ├── 03_plan_personas_y_pagos.md
-│       ├── 04_plan_frontend_shell_y_login.md
-│       ├── 05_plan_frontend_vistas_operativas.md
-│       └── 06_plan_qa_y_validacion_final.md
+│   └── tareas_agente/                 # Plan de ejecución por fases para agentes IA
+│       └── tarea_agente.md            # Plan detallado (4 fases) de implementación y mejoras
 ├── scripts/
 │   ├── deploy_completo.ps1            # Validación Node + GitHub push + clasp push/deploy
 │   ├── preparar_instalacion_local.ps1 # Setup inicial de equipo/repo
@@ -51,13 +45,14 @@ control_pagos_mini/
         ├── index.html                 # Shell HTML5, Tailwind CDN, inclusión de parciales
         ├── styles.html                # CSS complementario (<style>)
         ├── view_login.html            # Parcial HTML: pantalla de acceso
+        ├── view_perfil.html           # Parcial HTML: Mi Perfil (datos de usuario y cambio de clave)
         ├── view_resumen.html          # Parcial HTML: KPIs y estado por persona/subtipología
         ├── view_pagos.html            # Parcial HTML: registrar pago + vista previa de reparto
         ├── view_historial.html        # Parcial HTML: historial filtrable + visor de Auditoría
-        ├── view_config.html           # Parcial HTML: tope global, prioridades y gestión personas/clave
+        ├── view_config.html           # Parcial HTML: Configuración Pagos (sub-tabs Presupuestos y Personas)
         ├── js_core.html               # Parcial JS (<script>): AppState, callServer, sesión 1h, toasts, router
         ├── js_resumen_pagos.html      # Parcial JS (<script>): lógica UI de Resumen y Registrar Pago
-        └── js_historial_config.html   # Parcial JS (<script>): lógica UI de Historial, Auditoría y Ajustes
+        └── js_historial_config.html   # Parcial JS (<script>): lógica UI de Historial, Auditoría, Config. Pagos y Perfil
 ```
 
 ---
@@ -91,27 +86,40 @@ control_pagos_mini/
 | `Activo` | Boolean | `TRUE` / `FALSE`. |
 | `CreadoEn` | String | Fecha y hora de creación. |
 
-### 3.3. Hoja `Subtipologias`
+### 3.3. Hoja `Presupuestos`
+| Columna | Tipo | Descripción |
+|---|---|---|
+| `ID` | String | Identificador único (`PRE_xxx`). |
+| `Nombre` | String | Nombre del presupuesto (ej. `Viaje a Turquía`). |
+| `Descripcion` | String | Descripción breve opcional. |
+| `TopeTotal` | Number | Tope mínimo objetivo por persona en este presupuesto. |
+| `Moneda` | String | Ej. `EUR`. |
+| `Activo` | Boolean | `TRUE` / `FALSE`. |
+| `CreadoEn` | String | Fecha y hora de creación (`yyyy-MM-dd HH:mm:ss`). |
+
+### 3.4. Hoja `Subtipologias`
 | Columna | Tipo | Descripción |
 |---|---|---|
 | `ID` | String | UUID corto o identificador (`SUB_xxx`). |
+| `ID_Presupuesto` | String | Referencia a `Presupuestos.ID`. |
 | `Nombre` | String | Ej. `Transporte`, `Billetes`, `Comida`, `Alojamiento`. |
 | `TopePorPersona` | Number | Importe objetivo de esta subtipología por persona. |
-| `Prioridad` | Number | Orden de reparto automático (`1`, `2`, `3`...). |
+| `Prioridad` | Number | Orden de reparto automático (`1`, `2, 3`...) dentro del presupuesto. |
 | `Activa` | Boolean | `TRUE` / `FALSE`. |
 
-### 3.4. Hoja `Personas`
+### 3.5. Hoja `Personas`
 | Columna | Tipo | Descripción |
 |---|---|---|
 | `ID` | String | Identificador único (`PER_xxx`). |
+| `ID_Presupuesto` | String | Presupuesto asignado (`Presupuestos.ID`). |
 | `Nombre` | String | Nombre completo o alias del viajero. |
 | `Contacto` | String | Teléfono/email opcional. |
-| `TipoTope` | String | `GENERAL` (usa tope global) o `MANUAL` (usa `ObjetivoManual`). |
+| `TipoTope` | String | `GENERAL` (usa `TopeTotal` de su presupuesto) o `MANUAL` (usa `ObjetivoManual`). |
 | `ObjetivoManual` | Number | Importe específico si `TipoTope === 'MANUAL'` (`0` si `GENERAL`). |
 | `FechaAlta` | String | Fecha de registro (`yyyy-MM-dd HH:mm:ss`). |
 | `Notas` | String | Observaciones opcionales. |
 
-### 3.5. Hoja `Pagos`
+### 3.6. Hoja `Pagos`
 | Columna | Tipo | Descripción |
 |---|---|---|
 | `ID_Pago` | String | ID único de la línea de desglose (`PAG_xxx`). |
@@ -119,13 +127,14 @@ control_pagos_mini/
 | `FechaHoraRegistro` | String | Timestamp exacto del sistema (`yyyy-MM-dd HH:mm:ss`). |
 | `FechaPago` | String | Fecha real en la que la persona entregó el dinero (`yyyy-MM-dd`). |
 | `ID_Persona` | String | Referencia a `Personas.ID`. |
+| `ID_Presupuesto` | String | Referencia a `Presupuestos.ID`. |
 | `ID_Subtipologia` | String | Referencia a `Subtipologias.ID`. |
 | `Importe` | Number | Cantidad asignada a esa subtipología en euros. |
 | `MetodoPago` | String | Ej. `Efectivo`, `Bizum`, `Transferencia`. |
 | `Concepto` | String | Nota opcional del pago. |
 | `RegistradoPor` | String | Usuario admin que registró el movimiento. |
 
-### 3.6. Hoja `Auditoria`
+### 3.7. Hoja `Auditoria`
 | Columna | Tipo | Descripción |
 |---|---|---|
 | `ID_Evento` | String | UUID del evento de auditoría. |

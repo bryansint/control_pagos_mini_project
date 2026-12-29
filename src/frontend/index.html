@@ -29,11 +29,14 @@
             <button type="button" data-nav="resumen" class="nav-btn px-3 py-1.5 rounded-lg text-sm font-medium transition">Resumen</button>
             <button type="button" data-nav="pagos" class="nav-btn px-3 py-1.5 rounded-lg text-sm font-medium transition">Registrar Pago</button>
             <button type="button" data-nav="historial" class="nav-btn px-3 py-1.5 rounded-lg text-sm font-medium transition">Historial</button>
-            <button type="button" data-nav="config" class="nav-btn px-3 py-1.5 rounded-lg text-sm font-medium transition">Ajustes Admin</button>
+            <button type="button" data-nav="config" class="nav-btn px-3 py-1.5 rounded-lg text-sm font-medium transition">Configuración Pagos</button>
           </nav>
 
           <div class="flex items-center gap-2 shrink-0">
-            <span id="header-user-badge" class="hidden sm:inline-flex items-center px-2.5 py-1 rounded-full text-xs font-medium bg-slate-100 text-slate-700"></span>
+            <button id="btn-mi-perfil" type="button" data-nav="perfil" class="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-semibold bg-slate-100 text-slate-700 hover:bg-teal-50 hover:text-teal-700 transition">
+              <span>Mi Perfil</span>
+              <span id="header-user-badge" class="hidden sm:inline text-slate-500"></span>
+            </button>
             <button id="btn-logout" type="button" class="px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium text-rose-600 hover:bg-rose-50 transition">
               Salir
             </button>
@@ -47,6 +50,7 @@
         <?!= include('frontend/view_pagos'); ?>
         <?!= include('frontend/view_historial'); ?>
         <?!= include('frontend/view_config'); ?>
+        <?!= include('frontend/view_perfil'); ?>
       </main>
 
       <!-- Navegación Inferior Móvil -->
@@ -62,7 +66,7 @@
             <span>Historial</span>
           </button>
           <button type="button" data-nav="config" class="nav-btn-mobile flex flex-col items-center justify-center gap-0.5 text-xs font-medium">
-            <span>Ajustes</span>
+            <span>Config. Pagos</span>
           </button>
         </div>
       </nav>

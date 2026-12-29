@@ -9,7 +9,7 @@
 | Capa | Tecnología | Justificación técnica |
 |---|---|---|
 | **Plataforma / Hosting** | Google Apps Script (Runtime **V8**) embebido en **Google Sheets** | Vive dentro del propio libro (`SpreadsheetApp.getActiveSpreadsheet()`), accesible desde menú (`onOpen`), sidebar o Web App (`doGet`). |
-| **Base de Datos** | Google Sheets (6 hojas estructuradas) | Sin infraestructura externa; editable/observable por el admin y respaldada por `LockService` en escrituras. |
+| **Base de Datos** | Google Sheets (7 hojas estructuradas) | Sin infraestructura externa; editable/observable por el admin y respaldada por `LockService` + `SpreadsheetApp.flush()` en escrituras. |
 | **Backend** | JavaScript estándar GAS V8 (`.gs`) | Ámbito global compatible con Apps Script V8 y con la validación sintáctica `vm.Script` de `scripts/deploy_completo.ps1`. |
 | **Frontend JS** | **Vanilla JS modular** (sin frameworks ni bundlers) | **No se usa React ni JSX**, garantizando compilación directa con `vm.Script`, carga instantánea en `HtmlService` y cero pasos de build. |
 | **Estilos y UI** | **Tailwind CSS (CDN)** + CSS personalizado (`styles.html`) | Diseño **100% responsivo (Mobile-First)**, rápido de iterar y compatible con `deploy_completo.ps1` (el `<script src=...>` del CDN se omite en el validador inline). |
@@ -33,22 +33,18 @@
 
 ## 3. Reglas Funcionales del Negocio
 
-### 3.1. Tope Global vs. Tope Manual por Persona
-- **Tope Global:** En `Configuracion` se define el importe mínimo general por persona (ej. `500 €`).
-- **Botón/Toggle en Alta y Edición de Persona:** El formulario incluye un interruptor claro **Tope General / Tope Manual**:
-  - **General (por defecto):** la persona hereda dinámicamente el tope global vigente (`TipoTope = 'GENERAL'`). Si cambia el tope global, se recalcula su faltante automáticamente.
-  - **Manual:** se habilita un campo numérico para fijar un tope específico (`TipoTope = 'MANUAL'`, `ObjetivoManual = X €`) para esa persona.
+### 3.1. Presupuestos, Subtipologías y Personas Vinculadas
+- **Configuración Pagos (2 sub-pestañas claras: `Presupuestos` y `Personas`):**
+  - **Presupuestos:** permite crear uno o varios presupuestos (`Nombre`, `TopeTotal`, `Moneda`, `Activo`) y configurar dentro de cada presupuesto sus **subtipologías/partidas** (`TopePorPersona`, `Prioridad` reordenable con Subir/Bajar).
+  - **Personas:** cada participante se vincula obligatoriamente a un **Presupuesto** (`ID_Presupuesto`) y dispone de un interruptor **Tope del Presupuesto (General) / Tope Manual** para fijar un tope individual si fuera necesario.
+- **Mi Perfil (botón en cabecera):** muestra la información básica del usuario autenticado (`Carolina`, rol `admin`, estado de sesión) y el formulario de cambio de contraseña (separado de `Configuración Pagos`).
 
-### 3.2. Subtipologías de Gasto y Prioridades desde Frontend
-- El admin define las subtipologías del viaje (ej. `Transporte`, `Billetes/Vuelos`, `Alojamiento`, `Comida`) con:
-  - `TopePorPersona`: cuánto dinero del tope corresponde a esa subtipología.
-  - `Prioridad`: número entero `1, 2, 3...` editable y reordenable directamente desde la interfaz (`Ajustes Admin` con botones Subir / Bajar).
-  - `Activa`: `true / false`.
-- **Algoritmo de Distribución Automática por Prioridad (al registrar un pago):**
-  1. Se obtienen las subtipologías activas ordenadas ascendentemente por `Prioridad` (`1` primero).
-  2. Se calcula cuánto ha pagado ya esa persona en cada subtipología (`pagadoSub`) y cuánto le falta para su `TopePorPersona` (ajustado proporcionalmente si la persona tiene tope manual distinto del global, o respecto al tope configurado de la subtipología).
-  3. El importe del nuevo ingreso se va asignando secuencialmente a cada subtipología con saldo pendiente hasta agotar el importe ingresado.
-  4. Si sobra importe tras cubrir todas las subtipologías activas, se asigna a la última subtipología prioritaria o a un concepto de excedente/bolsa según confirmación visual en el formulario (donde el admin ve la vista previa del reparto antes de guardar y puede ajustarlo manualmente si lo necesita).
+### 3.2. Algoritmo de Distribución Automática por Prioridad
+- Al registrar un pago para una persona:
+  1. Se toman las subtipologías activas pertenecientes al **`ID_Presupuesto`** de esa persona, ordenadas por `Prioridad` (`1` primero).
+  2. Se calcula cuánto ha pagado ya esa persona en cada subtipología (`pagadoSub`) y cuánto le falta para cubrir su `TopePorPersona`.
+  3. El importe del nuevo ingreso se asigna secuencialmente a cada subtipología pendiente hasta agotar el importe ingresado (editable en vista previa antes de confirmar).
+  4. Si sobra importe tras cubrir todas las partidas activas, se asigna a la última subtipología prioritaria con aviso visual antes de guardar.
 
 ### 3.3. Borrado Físico Completo + Auditoría Inmutable
 - Cuando se elimina un pago (o movimiento) o una persona por equivocación:
@@ -78,7 +74,7 @@ Todas las funciones públicas expuestas al frontend devuelven un objeto uniforme
 
 ### Endpoints públicos previstos
 - **Auth:** `loginUsuario(username, password)`, `cerrarSesion(token)`, `refrescarSesion(token)`, `cambiarPassword(token, actual, nueva)`.
-- **Config y Subtipologías:** `obtenerConfiguracion(token)`, `guardarConfiguracionGlobal(token, payload)`, `guardarSubtipologia(token, subData)`, `reordenarPrioridades(token, idsOrdenados)`, `eliminarSubtipologia(token, id)`.
-- **Personas:** `listarPersonasResumen(token)`, `guardarPersona(token, personaData)`, `eliminarPersona(token, id)`.
+- **Presupuestos y Subtipologías:** `obtenerConfiguracion(token)`, `listarPresupuestos(token)`, `guardarPresupuesto(token, presupuestoData)`, `eliminarPresupuesto(token, id)`, `guardarConfiguracionGlobal(token, payload)`, `guardarSubtipologia(token, subData)`, `reordenarPrioridades(token, presupuestoId, idsOrdenados)`, `eliminarSubtipologia(token, id)`.
+- **Personas:** `listarPersonasResumen(token)`, `guardarPersona(token, personaData)`, `eliminarPersona(token, id, forzarConPagos)`.
 - **Pagos e Historial:** `previsualizarDistribucion(token, personaId, importe)`, `registrarPago(token, pagoPayload)`, `actualizarPago(token, movimientoId, pagoPayload)`, `eliminarMovimientoPago(token, movimientoId)`, `listarHistorialPagos(token, filtros)`.
 - **Auditoría:** `listarAuditoria(token, filtros)`.

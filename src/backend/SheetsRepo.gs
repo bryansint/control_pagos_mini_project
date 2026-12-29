@@ -14,8 +14,25 @@ function withScriptLock(fn) {
   try {
     return fn();
   } finally {
-    lock.releaseLock();
+    try {
+      SpreadsheetApp.flush();
+    } finally {
+      lock.releaseLock();
+    }
   }
+}
+
+/**
+ * Normaliza booleanos de Google Sheets (incluyendo valores en español).
+ * @param {*} val
+ * @returns {boolean}
+ */
+function isTruthyFlag(val) {
+  if (val === true) {
+    return true;
+  }
+  var norm = String(val || '').trim().toUpperCase();
+  return norm === 'TRUE' || norm === 'VERDADERO' || norm === '1';
 }
 
 /**

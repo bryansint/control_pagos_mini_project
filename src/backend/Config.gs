@@ -13,6 +13,7 @@ var APP_CONFIG = {
   SHEETS: {
     CONFIG: 'Configuracion',
     USUARIOS: 'Usuarios',
+    PRESUPUESTOS: 'Presupuestos',
     SUBTIPOLOGIAS: 'Subtipologias',
     PERSONAS: 'Personas',
     PAGOS: 'Pagos',
@@ -21,14 +22,16 @@ var APP_CONFIG = {
   SHEET_HEADERS: {
     Configuracion: ['Clave', 'Valor', 'Descripcion', 'ActualizadoEn'],
     Usuarios: ['Usuario', 'PasswordHash', 'Salt', 'Rol', 'Activo', 'CreadoEn'],
-    Subtipologias: ['ID', 'Nombre', 'TopePorPersona', 'Prioridad', 'Activa'],
-    Personas: ['ID', 'Nombre', 'Contacto', 'TipoTope', 'ObjetivoManual', 'FechaAlta', 'Notas'],
+    Presupuestos: ['ID', 'Nombre', 'Descripcion', 'TopeTotal', 'Moneda', 'Activo', 'CreadoEn'],
+    Subtipologias: ['ID', 'ID_Presupuesto', 'Nombre', 'TopePorPersona', 'Prioridad', 'Activa'],
+    Personas: ['ID', 'ID_Presupuesto', 'Nombre', 'Contacto', 'TipoTope', 'ObjetivoManual', 'FechaAlta', 'Notas'],
     Pagos: [
       'ID_Pago',
       'ID_Movimiento',
       'FechaHoraRegistro',
       'FechaPago',
       'ID_Persona',
+      'ID_Presupuesto',
       'ID_Subtipologia',
       'Importe',
       'MetodoPago',

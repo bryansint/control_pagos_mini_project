@@ -1,16 +1,73 @@
 /**
- * Servicio de configuración del viaje: tope mínimo global y subtipologías con prioridades.
+ * Servicio de configuración del viaje: presupuestos, tope global y subtipologías con prioridades.
  */
 
 /**
- * Obtiene la configuración global y las subtipologías ordenadas por Prioridad ascendente.
+ * Lista todos los presupuestos con sus subtipologías agrupadas y ordenadas por Prioridad.
+ * @param {string} token
+ * @returns {{ ok: boolean, code: string, message: string, data: Object|null }}
+ */
+function listarPresupuestos(token) {
+  var auth = validarSesionAdmin(token, true);
+  if (!auth.ok) {
+    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.UNAUTHORIZED, 'Sesión caducada o no autorizada.', null);
+  }
+
+  var presupuestosRaw = readSheetObjects(APP_CONFIG.SHEETS.PRESUPUESTOS);
+  var subtipologiasRaw = readSheetObjects(APP_CONFIG.SHEETS.SUBTIPOLOGIAS);
+
+  var subsPorPresupuesto = {};
+  subtipologiasRaw.forEach(function (s) {
+    var pid = String(s.ID_Presupuesto || 'PRE_DEFAULT').trim();
+    if (!subsPorPresupuesto[pid]) {
+      subsPorPresupuesto[pid] = [];
+    }
+    subsPorPresupuesto[pid].push({
+      ID: String(s.ID || ''),
+      ID_Presupuesto: pid,
+      Nombre: String(s.Nombre || ''),
+      TopePorPersona: Number(s.TopePorPersona || 0),
+      Prioridad: Number(s.Prioridad || 999),
+      Activa: isTruthyFlag(s.Activa)
+    });
+  });
+
+  var presupuestos = presupuestosRaw.map(function (p) {
+    var id = String(p.ID || '');
+    var subs = (subsPorPresupuesto[id] || []).sort(function (a, b) {
+      return a.Prioridad - b.Prioridad;
+    });
+    var sumaActivas = subs.reduce(function (acc, s) {
+      return s.Activa ? acc + s.TopePorPersona : acc;
+    }, 0);
+
+    return {
+      ID: id,
+      Nombre: String(p.Nombre || ''),
+      Descripcion: String(p.Descripcion || ''),
+      TopeTotal: Number(p.TopeTotal || 0),
+      Moneda: String(p.Moneda || 'EUR'),
+      Activo: isTruthyFlag(p.Activo),
+      CreadoEn: String(p.CreadoEn || ''),
+      sumaSubtipologiasActivas: Math.round(sumaActivas * 100) / 100,
+      subtipologias: subs
+    };
+  });
+
+  return buildResponse(true, APP_CONFIG.RESPONSE_CODES.OK, 'Presupuestos cargados.', {
+    presupuestos: presupuestos
+  });
+}
+
+/**
+ * Obtiene la configuración global y los presupuestos con sus subtipologías.
  * @param {string} token
  * @returns {{ ok: boolean, code: string, message: string, data: Object|null }}
  */
 function obtenerConfiguracion(token) {
-  var auth = validarSesionAdmin(token, true);
-  if (!auth.ok) {
-    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.UNAUTHORIZED, 'Sesión caducada o no autorizada.', null);
+  var resPre = listarPresupuestos(token);
+  if (!resPre.ok) {
+    return resPre;
   }
 
   var configRows = readSheetObjects(APP_CONFIG.SHEETS.CONFIG);
@@ -19,99 +76,143 @@ function obtenerConfiguracion(token) {
     configMap[String(row.Clave || '').trim()] = row.Valor;
   });
 
-  var subtipologias = readSheetObjects(APP_CONFIG.SHEETS.SUBTIPOLOGIAS).map(function (s) {
-    return {
-      ID: String(s.ID || ''),
-      Nombre: String(s.Nombre || ''),
-      TopePorPersona: Number(s.TopePorPersona || 0),
-      Prioridad: Number(s.Prioridad || 999),
-      Activa: s.Activa === true || String(s.Activa).toUpperCase() === 'TRUE'
-    };
+  var presupuestos = resPre.data.presupuestos || [];
+  var todasSubtipologias = [];
+  presupuestos.forEach(function (p) {
+    (p.subtipologias || []).forEach(function (s) {
+      todasSubtipologias.push(s);
+    });
   });
-
-  subtipologias.sort(function (a, b) {
-    return a.Prioridad - b.Prioridad;
-  });
-
-  var sumaSubtipologiasActivas = subtipologias.reduce(function (acc, s) {
-    return s.Activa ? acc + s.TopePorPersona : acc;
-  }, 0);
 
   return buildResponse(true, APP_CONFIG.RESPONSE_CODES.OK, 'Configuración cargada.', {
     objetivoMinimoGlobal: Number(configMap.OBJETIVO_MINIMO_GLOBAL || 0),
     moneda: String(configMap.MONEDA || 'EUR'),
     nombreViaje: String(configMap.NOMBRE_VIAJE || APP_CONFIG.APP_NAME),
-    sumaSubtipologiasActivas: Math.round(sumaSubtipologiasActivas * 100) / 100,
-    subtipologias: subtipologias
+    presupuestos: presupuestos,
+    subtipologias: todasSubtipologias
   });
 }
 
 /**
- * Actualiza los parámetros globales en la hoja Configuracion.
+ * Crea o actualiza un presupuesto.
  * @param {string} token
- * @param {{ objetivoMinimoGlobal: number, moneda?: string, nombreViaje?: string }} payload
+ * @param {{ ID?: string, Nombre: string, Descripcion?: string, TopeTotal: number, Moneda?: string, Activo?: boolean }} presupuestoData
  * @returns {{ ok: boolean, code: string, message: string, data: Object|null }}
  */
-function guardarConfiguracionGlobal(token, payload) {
+function guardarPresupuesto(token, presupuestoData) {
   var auth = validarSesionAdmin(token, true);
   if (!auth.ok) {
     return buildResponse(false, APP_CONFIG.RESPONSE_CODES.UNAUTHORIZED, 'Sesión caducada o no autorizada.', null);
   }
 
-  var data = payload || {};
-  var objetivo = Number(data.objetivoMinimoGlobal);
-  if (isNaN(objetivo) || objetivo <= 0) {
-    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, 'El tope mínimo global debe ser mayor que 0.', null);
-  }
+  var input = presupuestoData || {};
+  var nombre = String(input.Nombre || '').trim();
+  var topeTotal = Number(input.TopeTotal);
+  var moneda = String(input.Moneda || 'EUR').trim().toUpperCase();
+  var descripcion = String(input.Descripcion || '').trim();
+  var activo = input.Activo !== undefined ? Boolean(input.Activo) : true;
 
-  var moneda = String(data.moneda || 'EUR').trim().toUpperCase();
-  var nombreViaje = String(data.nombreViaje || 'Viaje a Turquía').trim();
-  if (!moneda || !nombreViaje) {
-    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, 'Moneda y nombre del viaje son obligatorios.', null);
+  if (!nombre) {
+    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, 'El nombre del presupuesto es obligatorio.', null);
+  }
+  if (isNaN(topeTotal) || topeTotal <= 0) {
+    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, 'El tope total por persona debe ser mayor que 0.', null);
   }
 
   return withScriptLock(function () {
+    var id = String(input.ID || '').trim();
     var ahora = formatDateMadrid(new Date(), 'yyyy-MM-dd HH:mm:ss');
-    var actuales = readSheetObjects(APP_CONFIG.SHEETS.CONFIG);
-    var antes = {};
-    actuales.forEach(function (r) {
-      antes[r.Clave] = r.Valor;
-    });
+
+    if (!id) {
+      var nuevo = {
+        ID: 'PRE_' + Utilities.getUuid().slice(0, 8),
+        Nombre: nombre,
+        Descripcion: descripcion,
+        TopeTotal: Math.round(topeTotal * 100) / 100,
+        Moneda: moneda || 'EUR',
+        Activo: activo,
+        CreadoEn: ahora
+      };
+      appendSheetObject(APP_CONFIG.SHEETS.PRESUPUESTOS, nuevo);
+      registrarAuditoria('INSERT', 'Presupuesto', nuevo.ID, auth.usuario, nuevo);
+      return buildResponse(true, APP_CONFIG.RESPONSE_CODES.OK, 'Presupuesto creado.', nuevo);
+    }
+
+    var existentes = readSheetObjects(APP_CONFIG.SHEETS.PRESUPUESTOS);
+    var previo = null;
+    for (var i = 0; i < existentes.length; i++) {
+      if (String(existentes[i].ID) === id) {
+        previo = existentes[i];
+        break;
+      }
+    }
+    if (!previo) {
+      return buildResponse(false, APP_CONFIG.RESPONSE_CODES.NOT_FOUND, 'Presupuesto no encontrado.', null);
+    }
 
     var cambios = {
-      OBJETIVO_MINIMO_GLOBAL: objetivo,
-      MONEDA: moneda,
-      NOMBRE_VIAJE: nombreViaje
+      Nombre: nombre,
+      Descripcion: descripcion,
+      TopeTotal: Math.round(topeTotal * 100) / 100,
+      Moneda: moneda || 'EUR',
+      Activo: activo
     };
-
-    Object.keys(cambios).forEach(function (clave) {
-      var updated = updateSheetRowById(APP_CONFIG.SHEETS.CONFIG, 'Clave', clave, {
-        Valor: cambios[clave],
-        ActualizadoEn: ahora
-      });
-      if (!updated) {
-        appendSheetObject(APP_CONFIG.SHEETS.CONFIG, {
-          Clave: clave,
-          Valor: cambios[clave],
-          Descripcion: clave,
-          ActualizadoEn: ahora
-        });
-      }
+    var actualizado = updateSheetRowById(APP_CONFIG.SHEETS.PRESUPUESTOS, 'ID', id, cambios);
+    registrarAuditoria('UPDATE', 'Presupuesto', id, auth.usuario, {
+      antes: previo,
+      despues: actualizado
     });
-
-    registrarAuditoria('CONFIG', 'Configuracion', 'GLOBAL', auth.usuario, {
-      antes: antes,
-      despues: cambios
-    });
-
-    return buildResponse(true, APP_CONFIG.RESPONSE_CODES.OK, 'Configuración global guardada.', cambios);
+    return buildResponse(true, APP_CONFIG.RESPONSE_CODES.OK, 'Presupuesto actualizado.', actualizado);
   });
 }
 
 /**
- * Crea o actualiza una subtipología de gasto.
+ * Elimina un presupuesto si no tiene personas o pagos vinculados.
  * @param {string} token
- * @param {{ ID?: string, Nombre: string, TopePorPersona: number, Prioridad?: number, Activa?: boolean }} subData
+ * @param {string} presupuestoId
+ * @returns {{ ok: boolean, code: string, message: string, data: Object|null }}
+ */
+function eliminarPresupuesto(token, presupuestoId) {
+  var auth = validarSesionAdmin(token, true);
+  if (!auth.ok) {
+    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.UNAUTHORIZED, 'Sesión caducada o no autorizada.', null);
+  }
+
+  var id = String(presupuestoId || '').trim();
+  if (!id) {
+    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, 'ID de presupuesto obligatorio.', null);
+  }
+
+  return withScriptLock(function () {
+    var personas = readSheetObjects(APP_CONFIG.SHEETS.PERSONAS);
+    if (personas.some(function (p) { return String(p.ID_Presupuesto) === id; })) {
+      return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, 'No se puede eliminar: hay personas vinculadas a este presupuesto.', null);
+    }
+
+    var pagos = readSheetObjects(APP_CONFIG.SHEETS.PAGOS);
+    if (pagos.some(function (p) { return String(p.ID_Presupuesto) === id; })) {
+      return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, 'No se puede eliminar: hay pagos vinculados a este presupuesto.', null);
+    }
+
+    var subs = readSheetObjects(APP_CONFIG.SHEETS.SUBTIPOLOGIAS);
+    if (subs.some(function (s) { return String(s.ID_Presupuesto) === id; })) {
+      return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, 'Elimina primero las partidas/subtipologías de este presupuesto.', null);
+    }
+
+    var eliminado = deleteSheetRowById(APP_CONFIG.SHEETS.PRESUPUESTOS, 'ID', id);
+    if (!eliminado) {
+      return buildResponse(false, APP_CONFIG.RESPONSE_CODES.NOT_FOUND, 'Presupuesto no encontrado.', null);
+    }
+
+    registrarAuditoria('DELETE', 'Presupuesto', id, auth.usuario, eliminado);
+    return buildResponse(true, APP_CONFIG.RESPONSE_CODES.OK, 'Presupuesto eliminado.', eliminado);
+  });
+}
+
+/**
+ * Crea o actualiza una subtipología dentro de un presupuesto concreto.
+ * @param {string} token
+ * @param {{ ID?: string, ID_Presupuesto: string, Nombre: string, TopePorPersona: number, Prioridad?: number, Activa?: boolean }} subData
  * @returns {{ ok: boolean, code: string, message: string, data: Object|null }}
  */
 function guardarSubtipologia(token, subData) {
@@ -121,37 +222,51 @@ function guardarSubtipologia(token, subData) {
   }
 
   var input = subData || {};
+  var presupuestoId = String(input.ID_Presupuesto || '').trim();
   var nombre = String(input.Nombre || '').trim();
   var tope = Number(input.TopePorPersona);
+
+  if (!presupuestoId) {
+    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, 'Debes indicar el presupuesto de la partida.', null);
+  }
   if (!nombre) {
-    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, 'El nombre de la subtipología es obligatorio.', null);
+    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, 'El nombre de la partida es obligatorio.', null);
   }
   if (isNaN(tope) || tope < 0) {
     return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, 'El tope por persona debe ser mayor o igual a 0.', null);
   }
 
   return withScriptLock(function () {
+    var presupuestos = readSheetObjects(APP_CONFIG.SHEETS.PRESUPUESTOS);
+    if (!presupuestos.some(function (p) { return String(p.ID) === presupuestoId; })) {
+      return buildResponse(false, APP_CONFIG.RESPONSE_CODES.NOT_FOUND, 'El presupuesto seleccionado no existe.', null);
+    }
+
     var existentes = readSheetObjects(APP_CONFIG.SHEETS.SUBTIPOLOGIAS);
     var id = String(input.ID || '').trim();
     var esAlta = !id;
     var activa = input.Activa !== undefined ? Boolean(input.Activa) : true;
 
-    var duplicada = existentes.some(function (s) {
+    var subsDelPresupuesto = existentes.filter(function (s) {
+      return String(s.ID_Presupuesto) === presupuestoId;
+    });
+
+    var duplicada = subsDelPresupuesto.some(function (s) {
       var misma = String(s.ID) === id;
-      var sActiva = s.Activa === true || String(s.Activa).toUpperCase() === 'TRUE';
-      return !misma && sActiva && activa && String(s.Nombre || '').trim().toLowerCase() === nombre.toLowerCase();
+      return !misma && isTruthyFlag(s.Activa) && activa && String(s.Nombre || '').trim().toLowerCase() === nombre.toLowerCase();
     });
 
     if (duplicada) {
-      return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, 'Ya existe otra subtipología activa con ese nombre.', null);
+      return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, 'Ya existe otra partida activa con ese nombre en este presupuesto.', null);
     }
 
     if (esAlta) {
-      var maxPrioridad = existentes.reduce(function (maxP, s) {
+      var maxPrioridad = subsDelPresupuesto.reduce(function (maxP, s) {
         return Math.max(maxP, Number(s.Prioridad || 0));
       }, 0);
       var nueva = {
         ID: 'SUB_' + Utilities.getUuid().slice(0, 8),
+        ID_Presupuesto: presupuestoId,
         Nombre: nombre,
         TopePorPersona: Math.round(tope * 100) / 100,
         Prioridad: input.Prioridad ? Number(input.Prioridad) : maxPrioridad + 1,
@@ -159,7 +274,7 @@ function guardarSubtipologia(token, subData) {
       };
       appendSheetObject(APP_CONFIG.SHEETS.SUBTIPOLOGIAS, nueva);
       registrarAuditoria('INSERT', 'Subtipologia', nueva.ID, auth.usuario, nueva);
-      return buildResponse(true, APP_CONFIG.RESPONSE_CODES.OK, 'Subtipología creada.', nueva);
+      return buildResponse(true, APP_CONFIG.RESPONSE_CODES.OK, 'Partida creada.', nueva);
     }
 
     var previa = null;
@@ -170,10 +285,11 @@ function guardarSubtipologia(token, subData) {
       }
     }
     if (!previa) {
-      return buildResponse(false, APP_CONFIG.RESPONSE_CODES.NOT_FOUND, 'Subtipología no encontrada.', null);
+      return buildResponse(false, APP_CONFIG.RESPONSE_CODES.NOT_FOUND, 'Partida no encontrada.', null);
     }
 
     var cambios = {
+      ID_Presupuesto: presupuestoId,
       Nombre: nombre,
       TopePorPersona: Math.round(tope * 100) / 100,
       Prioridad: input.Prioridad !== undefined ? Number(input.Prioridad) : Number(previa.Prioridad),
@@ -186,24 +302,25 @@ function guardarSubtipologia(token, subData) {
       despues: actualizada
     });
 
-    return buildResponse(true, APP_CONFIG.RESPONSE_CODES.OK, 'Subtipología actualizada.', actualizada);
+    return buildResponse(true, APP_CONFIG.RESPONSE_CODES.OK, 'Partida actualizada.', actualizada);
   });
 }
 
 /**
- * Reordena las prioridades de las subtipologías según el array de IDs recibido.
+ * Reordena las prioridades de las subtipologías dentro de un presupuesto.
  * @param {string} token
+ * @param {string} presupuestoId
  * @param {Array<string>} idsOrdenados
  * @returns {{ ok: boolean, code: string, message: string, data: Object|null }}
  */
-function reordenarPrioridades(token, idsOrdenados) {
+function reordenarPrioridades(token, presupuestoId, idsOrdenados) {
   var auth = validarSesionAdmin(token, true);
   if (!auth.ok) {
     return buildResponse(false, APP_CONFIG.RESPONSE_CODES.UNAUTHORIZED, 'Sesión caducada o no autorizada.', null);
   }
 
-  if (!Array.isArray(idsOrdenados) || idsOrdenados.length === 0) {
-    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, 'Debes indicar el orden de las subtipologías.', null);
+  if (!presupuestoId || !Array.isArray(idsOrdenados) || idsOrdenados.length === 0) {
+    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, 'Debes indicar el presupuesto y el orden de las partidas.', null);
   }
 
   return withScriptLock(function () {
@@ -213,11 +330,13 @@ function reordenarPrioridades(token, idsOrdenados) {
       });
     }
 
-    registrarAuditoria('CONFIG', 'Subtipologia', 'PRIORIDADES', auth.usuario, {
+    registrarAuditoria('CONFIG', 'Subtipologia', 'PRIORIDADES_' + presupuestoId, auth.usuario, {
+      presupuestoId: presupuestoId,
       nuevoOrden: idsOrdenados
     });
 
     return buildResponse(true, APP_CONFIG.RESPONSE_CODES.OK, 'Prioridades actualizadas correctamente.', {
+      presupuestoId: presupuestoId,
       orden: idsOrdenados
     });
   });
@@ -237,16 +356,12 @@ function eliminarSubtipologia(token, subtipologiaId) {
 
   var id = String(subtipologiaId || '').trim();
   if (!id) {
-    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, 'ID de subtipología obligatorio.', null);
+    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, 'ID de partida obligatorio.', null);
   }
 
   return withScriptLock(function () {
     var pagos = readSheetObjects(APP_CONFIG.SHEETS.PAGOS);
-    var tienePagos = pagos.some(function (p) {
-      return String(p.ID_Subtipologia) === id;
-    });
-
-    if (tienePagos) {
+    if (pagos.some(function (p) { return String(p.ID_Subtipologia) === id; })) {
       return buildResponse(
         false,
         APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR,
@@ -257,11 +372,13 @@ function eliminarSubtipologia(token, subtipologiaId) {
 
     var eliminada = deleteSheetRowById(APP_CONFIG.SHEETS.SUBTIPOLOGIAS, 'ID', id);
     if (!eliminada) {
-      return buildResponse(false, APP_CONFIG.RESPONSE_CODES.NOT_FOUND, 'Subtipología no encontrada.', null);
+      return buildResponse(false, APP_CONFIG.RESPONSE_CODES.NOT_FOUND, 'Partida no encontrada.', null);
     }
 
-    // Recompactar prioridades restantes
-    var restantes = readSheetObjects(APP_CONFIG.SHEETS.SUBTIPOLOGIAS);
+    var presupuestoId = String(eliminada.ID_Presupuesto || '');
+    var restantes = readSheetObjects(APP_CONFIG.SHEETS.SUBTIPOLOGIAS).filter(function (s) {
+      return String(s.ID_Presupuesto) === presupuestoId;
+    });
     restantes.sort(function (a, b) {
       return Number(a.Prioridad || 999) - Number(b.Prioridad || 999);
     });
@@ -272,6 +389,6 @@ function eliminarSubtipologia(token, subtipologiaId) {
     }
 
     registrarAuditoria('DELETE', 'Subtipologia', id, auth.usuario, eliminada);
-    return buildResponse(true, APP_CONFIG.RESPONSE_CODES.OK, 'Subtipología eliminada.', eliminada);
+    return buildResponse(true, APP_CONFIG.RESPONSE_CODES.OK, 'Partida eliminada.', eliminada);
   });
 }

@@ -10,9 +10,32 @@
  * @returns {{ lineas: Array<Object>, hayRemanente: boolean, mensajeRemanente: string }}
  */
 function calcularDistribucionAutomatica(personaId, importe) {
+  var personas = readSheetObjects(APP_CONFIG.SHEETS.PERSONAS);
+  var persona = null;
+  for (var pIdx = 0; pIdx < personas.length; pIdx++) {
+    if (String(personas[pIdx].ID) === String(personaId)) {
+      persona = personas[pIdx];
+      break;
+    }
+  }
+  if (!persona) {
+    throw new Error('La persona seleccionada no existe.');
+  }
+
+  var presupuestoId = String(persona.ID_Presupuesto || 'PRE_DEFAULT').trim();
+  var presupuestos = readSheetObjects(APP_CONFIG.SHEETS.PRESUPUESTOS);
+  var preObj = null;
+  for (var prIdx = 0; prIdx < presupuestos.length; prIdx++) {
+    if (String(presupuestos[prIdx].ID) === presupuestoId) {
+      preObj = presupuestos[prIdx];
+      break;
+    }
+  }
+  var nombrePresupuesto = preObj ? String(preObj.Nombre) : presupuestoId;
+
   var subtipologias = readSheetObjects(APP_CONFIG.SHEETS.SUBTIPOLOGIAS)
     .filter(function (s) {
-      return s.Activa === true || String(s.Activa).toUpperCase() === 'TRUE';
+      return isTruthyFlag(s.Activa) && String(s.ID_Presupuesto || 'PRE_DEFAULT').trim() === presupuestoId;
     })
     .map(function (s) {
       return {
@@ -27,7 +50,7 @@ function calcularDistribucionAutomatica(personaId, importe) {
     });
 
   if (subtipologias.length === 0) {
-    throw new Error('No hay subtipologías activas configuradas para repartir el pago.');
+    throw new Error('El presupuesto "' + nombrePresupuesto + '" no tiene partidas/subtipologías activas configuradas.');
   }
 
   var pagosPersona = readSheetObjects(APP_CONFIG.SHEETS.PAGOS).filter(function (p) {
@@ -141,69 +164,86 @@ function registrarPago(token, pagoPayload) {
   }
 
   return withScriptLock(function () {
-    var personas = readSheetObjects(APP_CONFIG.SHEETS.PERSONAS);
-    var existePersona = personas.some(function (p) { return String(p.ID) === personaId; });
-    if (!existePersona) {
-      return buildResponse(false, APP_CONFIG.RESPONSE_CODES.NOT_FOUND, 'La persona seleccionada no existe.', null);
-    }
-
-    var lineasARegistrar = [];
-    if (Array.isArray(payload.distribucionCustom) && payload.distribucionCustom.length > 0) {
-      var sumaCustom = round2_(payload.distribucionCustom.reduce(function (acc, item) {
-        return acc + round2_(item.importe || 0);
-      }, 0));
-      if (Math.abs(sumaCustom - importeTotal) > 0.01) {
-        return buildResponse(
-          false,
-          APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR,
-          'La suma del desglose (' + sumaCustom.toFixed(2) + ') no coincide con el importe total (' + importeTotal.toFixed(2) + ').',
-          null
-        );
+    try {
+      var personas = readSheetObjects(APP_CONFIG.SHEETS.PERSONAS);
+      var personaObj = null;
+      for (var i = 0; i < personas.length; i++) {
+        if (String(personas[i].ID) === personaId) {
+          personaObj = personas[i];
+          break;
+        }
       }
-      lineasARegistrar = payload.distribucionCustom;
-    } else {
-      lineasARegistrar = calcularDistribucionAutomatica(personaId, importeTotal).lineas;
-    }
-
-    var idMovimiento = 'MOV_' + Utilities.getUuid().slice(0, 8);
-    var ahora = new Date();
-    var fechaHoraRegistro = formatDateMadrid(ahora, 'yyyy-MM-dd HH:mm:ss');
-    var fechaPago = String(payload.fechaPago || formatDateMadrid(ahora, 'yyyy-MM-dd')).trim();
-    var metodoPago = String(payload.metodoPago || 'Efectivo').trim();
-    var concepto = String(payload.concepto || '').trim();
-
-    var filasCreadas = [];
-    lineasARegistrar.forEach(function (linea) {
-      var impLinea = round2_(linea.importe || 0);
-      if (impLinea <= 0) {
-        return;
+      if (!personaObj) {
+        return buildResponse(false, APP_CONFIG.RESPONSE_CODES.NOT_FOUND, 'La persona seleccionada no existe.', null);
       }
-      var fila = {
-        ID_Pago: 'PAG_' + Utilities.getUuid().slice(0, 8),
-        ID_Movimiento: idMovimiento,
-        FechaHoraRegistro: fechaHoraRegistro,
-        FechaPago: fechaPago,
-        ID_Persona: personaId,
-        ID_Subtipologia: String(linea.idSubtipologia),
-        Importe: impLinea,
-        MetodoPago: metodoPago,
-        Concepto: concepto,
-        RegistradoPor: auth.usuario
-      };
-      appendSheetObject(APP_CONFIG.SHEETS.PAGOS, fila);
-      filasCreadas.push(fila);
-    });
 
-    registrarAuditoria('INSERT', 'Pago', idMovimiento, auth.usuario, {
-      personaId: personaId,
-      importeTotal: importeTotal,
-      lineas: filasCreadas
-    });
+      var presupuestoId = String(personaObj.ID_Presupuesto || 'PRE_DEFAULT').trim();
+      var lineasARegistrar = [];
+      if (Array.isArray(payload.distribucionCustom) && payload.distribucionCustom.length > 0) {
+        var sumaCustom = round2_(payload.distribucionCustom.reduce(function (acc, item) {
+          return acc + round2_(item.importe || 0);
+        }, 0));
+        if (Math.abs(sumaCustom - importeTotal) > 0.01) {
+          return buildResponse(
+            false,
+            APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR,
+            'La suma del desglose (' + sumaCustom.toFixed(2) + ') no coincide con el importe total (' + importeTotal.toFixed(2) + ').',
+            null
+          );
+        }
+        lineasARegistrar = payload.distribucionCustom;
+      } else {
+        lineasARegistrar = calcularDistribucionAutomatica(personaId, importeTotal).lineas;
+      }
 
-    return buildResponse(true, APP_CONFIG.RESPONSE_CODES.OK, 'Pago registrado correctamente.', {
-      idMovimiento: idMovimiento,
-      lineas: filasCreadas
-    });
+      var idMovimiento = 'MOV_' + Utilities.getUuid().slice(0, 8);
+      var ahora = new Date();
+      var fechaHoraRegistro = formatDateMadrid(ahora, 'yyyy-MM-dd HH:mm:ss');
+      var fechaPago = String(payload.fechaPago || formatDateMadrid(ahora, 'yyyy-MM-dd')).trim();
+      var metodoPago = String(payload.metodoPago || 'Efectivo').trim();
+      var concepto = String(payload.concepto || '').trim();
+
+      var filasCreadas = [];
+      lineasARegistrar.forEach(function (linea) {
+        var impLinea = round2_(linea.importe || 0);
+        if (impLinea <= 0) {
+          return;
+        }
+        var fila = {
+          ID_Pago: 'PAG_' + Utilities.getUuid().slice(0, 8),
+          ID_Movimiento: idMovimiento,
+          FechaHoraRegistro: fechaHoraRegistro,
+          FechaPago: fechaPago,
+          ID_Persona: personaId,
+          ID_Presupuesto: presupuestoId,
+          ID_Subtipologia: String(linea.idSubtipologia),
+          Importe: impLinea,
+          MetodoPago: metodoPago,
+          Concepto: concepto,
+          RegistradoPor: auth.usuario
+        };
+        appendSheetObject(APP_CONFIG.SHEETS.PAGOS, fila);
+        filasCreadas.push(fila);
+      });
+
+      if (filasCreadas.length === 0) {
+        return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, 'No hay importes positivos para registrar en ninguna partida.', null);
+      }
+
+      registrarAuditoria('INSERT', 'Pago', idMovimiento, auth.usuario, {
+        personaId: personaId,
+        presupuestoId: presupuestoId,
+        importeTotal: importeTotal,
+        lineas: filasCreadas
+      });
+
+      return buildResponse(true, APP_CONFIG.RESPONSE_CODES.OK, 'Pago registrado correctamente.', {
+        idMovimiento: idMovimiento,
+        lineas: filasCreadas
+      });
+    } catch (e) {
+      return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, e.message || 'Error al registrar el pago.', null);
+    }
   });
 }
 
@@ -343,6 +383,7 @@ function listarHistorialPagos(token, filtros) {
 
   var opts = filtros || {};
   var personaFiltro = opts.personaId && opts.personaId !== 'TODAS' ? String(opts.personaId).trim() : '';
+  var presupuestoFiltro = opts.presupuestoId && opts.presupuestoId !== 'TODOS' ? String(opts.presupuestoId).trim() : '';
   var subFiltro = opts.subtipologiaId && opts.subtipologiaId !== 'TODAS' ? String(opts.subtipologiaId).trim() : '';
   var fechaDesde = opts.fechaDesde ? String(opts.fechaDesde).trim() : '';
   var fechaHasta = opts.fechaHasta ? String(opts.fechaHasta).trim() : '';
@@ -350,6 +391,11 @@ function listarHistorialPagos(token, filtros) {
   var personasMap = {};
   readSheetObjects(APP_CONFIG.SHEETS.PERSONAS).forEach(function (p) {
     personasMap[String(p.ID)] = String(p.Nombre || '');
+  });
+
+  var preMap = {};
+  readSheetObjects(APP_CONFIG.SHEETS.PRESUPUESTOS).forEach(function (pr) {
+    preMap[String(pr.ID)] = String(pr.Nombre || '');
   });
 
   var subMap = {};
@@ -360,6 +406,9 @@ function listarHistorialPagos(token, filtros) {
   var pagos = readSheetObjects(APP_CONFIG.SHEETS.PAGOS);
   var filtrados = pagos.filter(function (p) {
     if (personaFiltro && String(p.ID_Persona) !== personaFiltro) {
+      return false;
+    }
+    if (presupuestoFiltro && String(p.ID_Presupuesto || 'PRE_DEFAULT') !== presupuestoFiltro) {
       return false;
     }
     if (subFiltro && String(p.ID_Subtipologia) !== subFiltro) {
@@ -374,6 +423,7 @@ function listarHistorialPagos(token, filtros) {
     }
     return true;
   }).map(function (p) {
+    var preId = String(p.ID_Presupuesto || 'PRE_DEFAULT');
     return {
       idPago: String(p.ID_Pago || ''),
       idMovimiento: String(p.ID_Movimiento || ''),
@@ -381,6 +431,8 @@ function listarHistorialPagos(token, filtros) {
       fechaPago: String(p.FechaPago || ''),
       idPersona: String(p.ID_Persona || ''),
       personaNombre: personasMap[String(p.ID_Persona)] || '(Persona eliminada)',
+      idPresupuesto: preId,
+      presupuestoNombre: preMap[preId] || '(Presupuesto)',
       idSubtipologia: String(p.ID_Subtipologia || ''),
       subtipologiaNombre: subMap[String(p.ID_Subtipologia)] || '(Subtipología)',
       importe: round2_(p.Importe),

@@ -1,5 +1,5 @@
 /**
- * Servicio de gestión de participantes (tope General/Manual) y cálculo de saldos.
+ * Servicio de gestión de participantes vinculados a un Presupuesto (tope del presupuesto o manual).
  */
 
 /**
@@ -12,9 +12,9 @@ function round2_(n) {
 }
 
 /**
- * Crea o actualiza una persona participante.
+ * Crea o actualiza una persona participante vinculada a un presupuesto.
  * @param {string} token
- * @param {{ ID?: string, Nombre: string, Contacto?: string, TipoTope?: string, ObjetivoManual?: number, Notas?: string }} personaData
+ * @param {{ ID?: string, ID_Presupuesto: string, Nombre: string, Contacto?: string, TipoTope?: string, ObjetivoManual?: number, Notas?: string }} personaData
  * @returns {{ ok: boolean, code: string, message: string, data: Object|null }}
  */
 function guardarPersona(token, personaData) {
@@ -24,7 +24,12 @@ function guardarPersona(token, personaData) {
   }
 
   var input = personaData || {};
+  var presupuestoId = String(input.ID_Presupuesto || '').trim();
   var nombre = String(input.Nombre || '').trim();
+
+  if (!presupuestoId) {
+    return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, 'Debes asignar un presupuesto a la persona.', null);
+  }
   if (!nombre) {
     return buildResponse(false, APP_CONFIG.RESPONSE_CODES.VALIDATION_ERROR, 'El nombre de la persona es obligatorio.', null);
   }
@@ -40,12 +45,18 @@ function guardarPersona(token, personaData) {
   }
 
   return withScriptLock(function () {
+    var presupuestos = readSheetObjects(APP_CONFIG.SHEETS.PRESUPUESTOS);
+    if (!presupuestos.some(function (p) { return String(p.ID) === presupuestoId; })) {
+      return buildResponse(false, APP_CONFIG.RESPONSE_CODES.NOT_FOUND, 'El presupuesto asignado no existe.', null);
+    }
+
     var id = String(input.ID || '').trim();
     var ahora = formatDateMadrid(new Date(), 'yyyy-MM-dd HH:mm:ss');
 
     if (!id) {
       var nueva = {
         ID: 'PER_' + Utilities.getUuid().slice(0, 8),
+        ID_Presupuesto: presupuestoId,
         Nombre: nombre,
         Contacto: String(input.Contacto || '').trim(),
         TipoTope: tipoTope,
@@ -71,6 +82,7 @@ function guardarPersona(token, personaData) {
     }
 
     var cambios = {
+      ID_Presupuesto: presupuestoId,
       Nombre: nombre,
       Contacto: String(input.Contacto || '').trim(),
       TipoTope: tipoTope,
@@ -124,7 +136,6 @@ function eliminarPersona(token, personaId, forzarConPagos) {
     var pagosEliminados = [];
     if (pagosPersona.length > 0) {
       var sheetPagos = getRequiredSheet_(APP_CONFIG.SHEETS.PAGOS);
-      // Borrar de abajo hacia arriba para no desplazar índices de fila
       pagosPersona.sort(function (a, b) {
         return b._rowNumber - a._rowNumber;
       });
@@ -152,7 +163,7 @@ function eliminarPersona(token, personaId, forzarConPagos) {
 }
 
 /**
- * Lista todas las personas con su resumen económico, desglose por subtipología y totales globales.
+ * Lista todas las personas con su presupuesto, resumen económico, desglose y totales globales.
  * @param {string} token
  * @returns {{ ok: boolean, code: string, message: string, data: Object|null }}
  */
@@ -162,34 +173,44 @@ function listarPersonasResumen(token) {
     return buildResponse(false, APP_CONFIG.RESPONSE_CODES.UNAUTHORIZED, 'Sesión caducada o no autorizada.', null);
   }
 
-  var configRows = readSheetObjects(APP_CONFIG.SHEETS.CONFIG);
-  var configMap = {};
-  configRows.forEach(function (r) {
-    configMap[String(r.Clave || '').trim()] = r.Valor;
+  var presupuestosMap = {};
+  var presupuestosLista = [];
+  readSheetObjects(APP_CONFIG.SHEETS.PRESUPUESTOS).forEach(function (p) {
+    var obj = {
+      ID: String(p.ID),
+      Nombre: String(p.Nombre || ''),
+      TopeTotal: round2_(p.TopeTotal),
+      Moneda: String(p.Moneda || 'EUR'),
+      Activo: isTruthyFlag(p.Activo)
+    };
+    presupuestosMap[obj.ID] = obj;
+    presupuestosLista.push(obj);
   });
-  var objetivoGlobal = Number(configMap.OBJETIVO_MINIMO_GLOBAL || 0);
-  var moneda = String(configMap.MONEDA || 'EUR');
 
-  var subtipologias = readSheetObjects(APP_CONFIG.SHEETS.SUBTIPOLOGIAS)
-    .filter(function (s) {
-      return s.Activa === true || String(s.Activa).toUpperCase() === 'TRUE';
-    })
-    .map(function (s) {
-      return {
+  var subsPorPresupuesto = {};
+  readSheetObjects(APP_CONFIG.SHEETS.SUBTIPOLOGIAS)
+    .filter(function (s) { return isTruthyFlag(s.Activa); })
+    .forEach(function (s) {
+      var preId = String(s.ID_Presupuesto || 'PRE_DEFAULT');
+      if (!subsPorPresupuesto[preId]) {
+        subsPorPresupuesto[preId] = [];
+      }
+      subsPorPresupuesto[preId].push({
         ID: String(s.ID),
+        ID_Presupuesto: preId,
         Nombre: String(s.Nombre),
         TopePorPersona: round2_(s.TopePorPersona),
         Prioridad: Number(s.Prioridad || 999)
-      };
-    })
-    .sort(function (a, b) {
-      return a.Prioridad - b.Prioridad;
+      });
     });
+
+  Object.keys(subsPorPresupuesto).forEach(function (preId) {
+    subsPorPresupuesto[preId].sort(function (a, b) { return a.Prioridad - b.Prioridad; });
+  });
 
   var personas = readSheetObjects(APP_CONFIG.SHEETS.PERSONAS);
   var pagos = readSheetObjects(APP_CONFIG.SHEETS.PAGOS);
 
-  // Agrupar pagos por persona y por subtipología en un solo pase
   var pagadoPorPersona = {};
   var pagadoPorPersonaSub = {};
   var pagadoGrupoSub = {};
@@ -210,11 +231,16 @@ function listarPersonasResumen(token) {
 
   var objetivoTotalGrupo = 0;
   var recaudadoTotalGrupo = 0;
+  var personasPorPresupuesto = {};
 
   var listaPersonas = personas.map(function (p) {
     var pid = String(p.ID);
+    var preId = String(p.ID_Presupuesto || 'PRE_DEFAULT');
+    var pre = presupuestosMap[preId] || { ID: preId, Nombre: 'Sin presupuesto', TopeTotal: 0, Moneda: 'EUR' };
+    personasPorPresupuesto[preId] = (personasPorPresupuesto[preId] || 0) + 1;
+
     var tipoTope = String(p.TipoTope || 'GENERAL').toUpperCase();
-    var objetivoAplicado = tipoTope === 'MANUAL' ? round2_(p.ObjetivoManual) : round2_(objetivoGlobal);
+    var objetivoAplicado = tipoTope === 'MANUAL' ? round2_(p.ObjetivoManual) : round2_(pre.TopeTotal);
     var totalPagado = round2_(pagadoPorPersona[pid] || 0);
     var faltante = round2_(Math.max(0, objetivoAplicado - totalPagado));
     var excedente = round2_(Math.max(0, totalPagado - objetivoAplicado));
@@ -223,7 +249,8 @@ function listarPersonasResumen(token) {
     objetivoTotalGrupo += objetivoAplicado;
     recaudadoTotalGrupo += totalPagado;
 
-    var desgloseSubtipologias = subtipologias.map(function (s) {
+    var subsDePersona = subsPorPresupuesto[preId] || [];
+    var desgloseSubtipologias = subsDePersona.map(function (s) {
       var pagadoSub = round2_((pagadoPorPersonaSub[pid] && pagadoPorPersonaSub[pid][s.ID]) || 0);
       return {
         idSubtipologia: s.ID,
@@ -237,6 +264,10 @@ function listarPersonasResumen(token) {
 
     return {
       ID: pid,
+      ID_Presupuesto: preId,
+      PresupuestoNombre: pre.Nombre,
+      PresupuestoTope: pre.TopeTotal,
+      Moneda: pre.Moneda,
       Nombre: String(p.Nombre || ''),
       Contacto: String(p.Contacto || ''),
       TipoTope: tipoTope,
@@ -252,25 +283,30 @@ function listarPersonasResumen(token) {
     };
   });
 
-  var numPersonas = listaPersonas.length;
-  var progresoSubtipologias = subtipologias.map(function (s) {
-    var recaudadoSub = round2_(pagadoGrupoSub[s.ID] || 0);
-    var objetivoSubGrupo = round2_(s.TopePorPersona * numPersonas);
-    return {
-      idSubtipologia: s.ID,
-      nombre: s.Nombre,
-      prioridad: s.Prioridad,
-      recaudado: recaudadoSub,
-      objetivoGrupo: objetivoSubGrupo,
-      faltanteGrupo: round2_(Math.max(0, objetivoSubGrupo - recaudadoSub))
-    };
+  var progresoSubtipologias = [];
+  presupuestosLista.forEach(function (pre) {
+    var numPer = personasPorPresupuesto[pre.ID] || 0;
+    (subsPorPresupuesto[pre.ID] || []).forEach(function (s) {
+      var recaudadoSub = round2_(pagadoGrupoSub[s.ID] || 0);
+      var objetivoSubGrupo = round2_(s.TopePorPersona * numPer);
+      progresoSubtipologias.push({
+        idPresupuesto: pre.ID,
+        presupuestoNombre: pre.Nombre,
+        idSubtipologia: s.ID,
+        nombre: s.Nombre,
+        prioridad: s.Prioridad,
+        recaudado: recaudadoSub,
+        objetivoGrupo: objetivoSubGrupo,
+        faltanteGrupo: round2_(Math.max(0, objetivoSubGrupo - recaudadoSub))
+      });
+    });
   });
 
   return buildResponse(true, APP_CONFIG.RESPONSE_CODES.OK, 'Resumen de personas cargado.', {
-    moneda: moneda,
-    objetivoMinimoGlobal: round2_(objetivoGlobal),
+    moneda: 'EUR',
+    presupuestos: presupuestosLista,
     totalesGrupo: {
-      totalPersonas: numPersonas,
+      totalPersonas: listaPersonas.length,
       objetivoTotal: round2_(objetivoTotalGrupo),
       recaudadoTotal: round2_(recaudadoTotalGrupo),
       faltanteTotal: round2_(Math.max(0, objetivoTotalGrupo - recaudadoTotalGrupo)),
